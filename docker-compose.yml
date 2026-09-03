@@ -1,0 +1,16 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: flight-assistant-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: flightapp
+      POSTGRES_PASSWORD: flightapp_dev_password
+      POSTGRES_DB: flight_assistant
+    ports:
+      - "5432:5432"
+    volumes:
+      - flight_assistant_pgdata:/var/lib/postgresql/data
+
+volumes:
+  flight_assistant_pgdata:

@@ -1,0 +1,8 @@
+openai-agents
+fastapi
+uvicorn[standard]
+python-dotenv
+asyncpg
+langfuse
+openinference-instrumentation-openai-agents
+serpapi
