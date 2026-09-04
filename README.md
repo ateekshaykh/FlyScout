@@ -17,11 +17,14 @@ click through to book on the airline's own site. Built on the
   so conversation context is kept turn to turn for that tab.
 - **Tools available to the agent**:
   - `lookup_airport_code` ([backend/airport_lookup.py](backend/airport_lookup.py)) — resolves free text
-    ("New York", "JFK", "san fran") to a real IATA code via Postgres:
-    exact match first, then a two-tier fuzzy fallback (substring, then
-    edit-distance) for typos/partial names. Ambiguous names (e.g.
-    "Santiago") come back as multiple candidates for the model to ask
-    about, rather than guessing.
+    ("New York", "JFK", "san fran") to a real IATA code from an in-memory
+    index built off `data/airports.csv`: exact match first, then a semantic
+    (OpenAI-embeddings) fallback for typos/partial/colloquial names ("tokio"
+    → Tokyo, "san fran" → San Francisco). No database involved - the
+    embeddings index is a local file built once by
+    `scripts/build_airport_index.py`. Ambiguous names (e.g. "Santiago") come
+    back as multiple candidates for the model to ask about, rather than
+    guessing.
   - `search_flights` / `get_booking_link` ([backend/flight_search.py](backend/flight_search.py)) — real
     flights via SerpAPI's Google Flights engine, one-way and round-trip.
     Booking links resolve to the *actual* vendor's own booking page (via a
@@ -53,7 +56,7 @@ click through to book on the airline's own site. Built on the
   monthly search quota on the free tier - a single one-way search can cost
   up to 6 SerpAPI calls (1 search + up to 5 booking-link resolutions), so
   it burns through quota faster than it looks.
-- **Docker** — for local Postgres ([docker-compose.yml](docker-compose.yml) at the project root).
+- **Docker** — for local Postgres ([docker-compose.yml](docker-compose.yml) at the project root), which now only backs user accounts.
 - **Node.js** — for the `web/` frontend.
 - **Langfuse account** (optional) — free at [cloud.langfuse.com](https://cloud.langfuse.com). Skip it
   and tracing is just disabled.
@@ -80,11 +83,15 @@ notepad .env
 # value (e.g. `python -c "import secrets; print(secrets.token_hex(32))"`).
 # Leave the LANGFUSE_* lines blank to skip tracing.
 
-# 4. Create the schema (airports + users tables), then load airport data
+# 4. Create the users table
 docker exec -i flight-assistant-db psql -U flightapp -d flight_assistant < schema.sql
-.venv\Scripts\python.exe scripts\load_airports.py
 
-# 5. Frontend deps
+# 5. Build the airport semantic-search index (reads data/airports.csv, calls
+# the OpenAI embeddings API, writes data/airport_index.npz - a few minutes
+# and a small one-time API cost; not committed, so run this once per clone)
+.venv\Scripts\python.exe scripts\build_airport_index.py
+
+# 6. Frontend deps
 cd ..\web
 npm install
 ```
@@ -121,16 +128,19 @@ backend/
   auth.py            JWT issue/verify
   auth_routes.py      /api/auth/register, /login, /me (GET + PATCH)
   users.py           Postgres-backed user accounts (bcrypt)
-  airport_lookup.py  IATA/city code lookup tool
+  airport_data.py    shared CSV loader (data/airports.csv)
+  airport_lookup.py  IATA/city code lookup tool - in-memory + semantic search
   flight_search.py   search_flights / get_booking_link tools, flight-card builders
   tracing.py         optional Langfuse wiring
-  schema.sql         airports + users tables
-  scripts/load_airports.py   one-time CSV -> Postgres loader
+  schema.sql         users table
+  data/airports.csv           source airport/city data
+  data/airport_index.npz      generated embeddings index (gitignored)
+  scripts/build_airport_index.py   one-time CSV -> embeddings index builder
 web/
   src/pages/         Landing, Login, Register, Dashboard
   src/components/     Sidebar, ChatPanel, FlightCard, auth dialog, shadcn/ui primitives
   src/lib/           api client, auth context, flight-card formatting helpers
-docker-compose.yml   local Postgres
+docker-compose.yml   local Postgres (user accounts only)
 ```
 
 ## Next steps
@@ -141,5 +151,5 @@ docker-compose.yml   local Postgres
 - Persist chat history across a page reload (currently in-memory per
   WebSocket connection only).
 - If `backend/data/airports.csv` ever changes, re-run
-  `scripts/load_airports.py` to reload Postgres (it truncates and
-  re-inserts, safe to re-run).
+  `scripts/build_airport_index.py` to rebuild the embeddings index (it
+  overwrites `data/airport_index.npz`, safe to re-run).
