@@ -63,3 +63,20 @@ CREATE INDEX IF NOT EXISTS idx_airports_city_name_trgm
 
 CREATE INDEX IF NOT EXISTS idx_airports_airport_name_trgm
     ON airports USING gin (airport_name gin_trgm_ops);
+
+-- User accounts -----------------------------------------------------------
+
+-- pgcrypto for gen_random_uuid() - explicit rather than relying on it being
+-- a core builtin, so this schema works the same on any Postgres >= 13.
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+CREATE TABLE IF NOT EXISTS users (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name            TEXT NOT NULL,
+    email           TEXT NOT NULL,
+    password_hash   TEXT NOT NULL,      -- bcrypt hash, never a plain password
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Case-insensitive uniqueness - "user@x.com" and "User@X.com" are the same account.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_lower ON users (lower(email));
