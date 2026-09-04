@@ -1,0 +1,89 @@
+import { useState } from "react"
+import type { FormEvent } from "react"
+
+import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { apiErrorMessage } from "@/lib/api"
+import { useAuth } from "@/lib/auth"
+
+export function EditProfileDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const { user, updateName } = useAuth()
+  const [name, setName] = useState(user?.name ?? "")
+  const [error, setError] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+
+  // Re-seed the input from the current name each time the dialog opens,
+  // so a previous edit/cancel doesn't leave stale text behind.
+  function handleOpenChange(next: boolean) {
+    if (next) {
+      setName(user?.name ?? "")
+      setError(null)
+    }
+    onOpenChange(next)
+  }
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault()
+    const trimmed = name.trim()
+    if (!trimmed) return
+    setError(null)
+    setSubmitting(true)
+    try {
+      await updateName(trimmed)
+      onOpenChange(false)
+    } catch (err) {
+      setError(apiErrorMessage(err, "Couldn't update your name - please try again."))
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogContent>
+        <form onSubmit={handleSubmit}>
+          <DialogHeader>
+            <DialogTitle>Edit profile</DialogTitle>
+            <DialogDescription>Update the name shown in FlyScout.</DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-2 py-4">
+            <Label htmlFor="profile-name" className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
+              Name
+            </Label>
+            <Input
+              id="profile-name"
+              autoFocus
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              required
+            />
+            {error && (
+              <p role="alert" className="text-sm text-red-600">
+                {error}
+              </p>
+            )}
+          </div>
+
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={submitting || !name.trim()} className="bg-slate-900 text-white hover:bg-slate-800">
+              {submitting ? "Saving…" : "Save"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
