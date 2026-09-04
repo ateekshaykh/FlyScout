@@ -23,7 +23,7 @@ function AirlineBadge({ airline, logoUrl }: { airline: string | null; logoUrl: s
       <img
         src={logoUrl}
         alt={airline ?? "Airline logo"}
-        className="h-6 w-6 shrink-0 rounded-full bg-white object-contain ring-1 ring-slate-200 dark:ring-slate-700"
+        className="h-6 w-auto shrink-0"
         onError={() => setFailed(true)}
       />
     )
