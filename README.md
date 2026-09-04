@@ -1,62 +1,67 @@
-# Flight Booking Assistant
+# FlyScout — Flight Booking Assistant
 
-Step 1: a simple chat interface backed by the [OpenAI Agents SDK](https://openai.github.io/openai-agents-python/).
+An AI flight-search assistant: chat naturally about a trip, get real Google
+Flights results back as rich cards (airline logos, times, live prices),
+click through to book on the airline's own site. Built on the
+[OpenAI Agents SDK](https://openai.github.io/openai-agents-python/).
 
-- `backend/main.py` — FastAPI server. Each browser tab opens a WebSocket and
-  gets its own `Agent` + in-memory `SQLiteSession`, so conversation context
-  is kept turn to turn. No tools are registered on the agent yet — it's pure
-  conversation for now.
-- `frontend/index.html` — a single-page chat UI, no build step, served by
-  the same FastAPI app. Streams tokens as they arrive.
+- **`backend/`** — FastAPI, API-only (JWT auth + one WebSocket for chat).
+- **`web/`** — the frontend: React + Vite + Tailwind + shadcn/ui. This is
+  the only frontend — landing page, login/register, and the chat dashboard
+  all live here.
 
-Flight search / booking itself isn't wired in yet — that's next, as further
-custom tools via `@function_tool`. What *is* built and live in the agent:
-an IATA/city code lookup tool ([backend/airport_lookup.py](backend/airport_lookup.py)),
-backed by Postgres, meant to sit ahead of that future flight-search tool
-(SerpAPI's Google Flights API needs IATA codes, not free-text place names).
+## Architecture
 
-- `backend/main.py` — FastAPI server. Each browser tab opens a WebSocket and
-  gets its own `Agent` + in-memory `SQLiteSession`, so conversation context
-  is kept turn to turn. A FastAPI lifespan hook opens one shared Postgres
-  connection pool (via `airport_lookup.connect()`) at startup and closes it
-  at shutdown.
-- `frontend/index.html` — a single-page chat UI, no build step, served by
-  the same FastAPI app. Streams tokens as they arrive.
-- `backend/airport_lookup.py` — resolves free text ("New York", "JFK", "san
-  fran") to IATA codes by querying Postgres directly (exact-match steps, then
-  a two-tier fuzzy fallback — substring match, then edit-distance — for typos
-  and partial names). Exposes `lookup_airport_code`, a `@function_tool`
-  registered on the agent, so it can look up real codes mid-conversation
-  instead of guessing.
-- `backend/tracing.py` — optional Langfuse tracing via OpenTelemetry
-  (`openinference-instrumentation-openai-agents`). Every agent run, tool
-  call, and handoff shows up as a trace in Langfuse automatically, with no
-  code changes needed elsewhere. Opt-in: no keys set → tracing silently
-  skipped, app behaves exactly as before.
-- `backend/schema.sql` — the `airports` table + indexes (including
-  `pg_trgm`/`fuzzystrmatch` for fuzzy search).
-- `backend/scripts/load_airports.py` — one-time (or re-run-when-the-CSV-
-  changes) loader from `data/airports.csv` into Postgres.
-- `docker-compose.yml` — local Postgres for development.
+- **Chat**: each browser tab opens one `Agent` (OpenAI Agents SDK) + an
+  in-memory `SQLiteSession` over a WebSocket (`/api/ws/chat?token=<JWT>`),
+  so conversation context is kept turn to turn for that tab.
+- **Tools available to the agent**:
+  - `lookup_airport_code` ([backend/airport_lookup.py](backend/airport_lookup.py)) — resolves free text
+    ("New York", "JFK", "san fran") to a real IATA code via Postgres:
+    exact match first, then a two-tier fuzzy fallback (substring, then
+    edit-distance) for typos/partial names. Ambiguous names (e.g.
+    "Santiago") come back as multiple candidates for the model to ask
+    about, rather than guessing.
+  - `search_flights` / `get_booking_link` ([backend/flight_search.py](backend/flight_search.py)) — real
+    flights via SerpAPI's Google Flights engine, one-way and round-trip.
+    Booking links resolve to the *actual* vendor's own booking page (via a
+    server-side redirect-resolution step); nothing here ever processes a
+    payment or completes a purchase.
+- **No flight listing goes through the model's text response.** Times,
+  prices, and booking links are sent to the frontend as structured card
+  data over the WebSocket (a `{"type": "flights", ...}` message); the model
+  only writes a short intro sentence. This is deliberate — early on, the
+  model would paraphrase/duplicate the card data into prose despite prompt
+  instructions not to, so the card data was removed from what it even sees.
+- **Round trips**: Google Flights (and SerpAPI) commit to one outbound leg
+  first (auto-picked, the top-ranked option, shown as a non-bookable
+  summary card), then search again for RETURN options - each already
+  priced for the *full* round trip and independently bookable. Picking a
+  different outbound isn't supported yet.
+- **Auth**: real JWT auth against a Postgres `users` table (bcrypt-hashed
+  passwords) - see [backend/auth.py](backend/auth.py), [backend/auth_routes.py](backend/auth_routes.py), [backend/users.py](backend/users.py).
+- **Tracing** ([backend/tracing.py](backend/tracing.py)): optional Langfuse tracing via
+  OpenTelemetry. Every agent run, tool call, and handoff shows up
+  automatically when configured; opt-in - no keys set, tracing is silently
+  skipped and the app behaves exactly the same.
 
 ## Prerequisites
 
-**An OpenAI API key** with billing set up at platform.openai.com. The Agents
-SDK reads it from `OPENAI_API_KEY` — **never put the key directly in code or
-commit it to git.**
-
-**Docker**, for local Postgres — [docker-compose.yml](docker-compose.yml) at
-the project root starts it.
-
-**Langfuse account** (optional) — sign up free at
-[cloud.langfuse.com](https://cloud.langfuse.com), create a project, and grab
-its API keys under Project Settings → API Keys. Skip this and tracing is
-just disabled; nothing else changes.
+- **OpenAI API key** — platform.openai.com, billing set up. Never put it
+  directly in code or commit it to git.
+- **SerpAPI key** — [serpapi.com](https://serpapi.com/manage-api-key), powers `search_flights`. Has a
+  monthly search quota on the free tier - a single one-way search can cost
+  up to 6 SerpAPI calls (1 search + up to 5 booking-link resolutions), so
+  it burns through quota faster than it looks.
+- **Docker** — for local Postgres ([docker-compose.yml](docker-compose.yml) at the project root).
+- **Node.js** — for the `web/` frontend.
+- **Langfuse account** (optional) — free at [cloud.langfuse.com](https://cloud.langfuse.com). Skip it
+  and tracing is just disabled.
 
 ## Setup
 
 ```bash
-# 1. Python deps
+# 1. Backend deps
 cd backend
 python -m venv .venv
 .venv\Scripts\activate        # Windows
@@ -66,44 +71,75 @@ pip install -r requirements.txt
 cd ..
 docker compose up -d
 
-# 3. Environment variables - copy the template and fill in your key
+# 3. Environment variables
 cd backend
 copy .env.example .env
-notepad .env    # paste your real OPENAI_API_KEY; DATABASE_URL is already
-                 # correct for the docker-compose Postgres above; leave the
-                 # LANGFUSE_* lines blank to skip tracing, or paste your
-                 # Langfuse project keys to enable it
+notepad .env
+# Fill in: OPENAI_API_KEY, SERPAPI_API_KEY. DATABASE_URL is already correct
+# for the docker-compose Postgres above. JWT_SECRET_KEY needs any random
+# value (e.g. `python -c "import secrets; print(secrets.token_hex(32))"`).
+# Leave the LANGFUSE_* lines blank to skip tracing.
 
-# 4. Create the schema, then load the airport data
+# 4. Create the schema (airports + users tables), then load airport data
 docker exec -i flight-assistant-db psql -U flightapp -d flight_assistant < schema.sql
 .venv\Scripts\python.exe scripts\load_airports.py
+
+# 5. Frontend deps
+cd ..\web
+npm install
 ```
 
-`.env` is gitignored — your key and the DB connection string never get
+`.env` is gitignored — your keys and the DB connection string never get
 committed. The Postgres credentials in `docker-compose.yml`/`.env.example`
 are throwaway local-dev values; never reuse them for a real deployment.
 
 ## Run
 
+Two servers, both need to be running:
+
 ```bash
-cd backend
+# Backend (API + WebSocket) - from backend/
 .venv\Scripts\activate
 uvicorn main:app --reload --port 8000
+
+# Frontend - from web/, in a separate terminal
+npm run dev
 ```
 
-Then open **http://localhost:8000** in your browser.
+Open **http://localhost:5173** — that's the whole app (landing page, sign
+up/in, dashboard). The backend on `:8000` is API-only; visiting it directly
+just returns a JSON health check.
 
 (If you ever stop the Postgres container, start it again with
-`docker compose up -d` from the project root before running the server.)
+`docker compose up -d` from the project root before running the backend.)
+
+## Project layout
+
+```
+backend/
+  main.py            FastAPI app: CORS, auth routes, the chat WebSocket
+  auth.py            JWT issue/verify
+  auth_routes.py      /api/auth/register, /login, /me (GET + PATCH)
+  users.py           Postgres-backed user accounts (bcrypt)
+  airport_lookup.py  IATA/city code lookup tool
+  flight_search.py   search_flights / get_booking_link tools, flight-card builders
+  tracing.py         optional Langfuse wiring
+  schema.sql         airports + users tables
+  scripts/load_airports.py   one-time CSV -> Postgres loader
+web/
+  src/pages/         Landing, Login, Register, Dashboard
+  src/components/     Sidebar, ChatPanel, FlightCard, auth dialog, shadcn/ui primitives
+  src/lib/           api client, auth context, flight-card formatting helpers
+docker-compose.yml   local Postgres
+```
 
 ## Next steps
 
-- Add flight-search as a second custom tool, using the resolved IATA codes
-  to call SerpAPI's Google Flights API.
-- Add booking/checkout tools once search works, gated behind explicit user
-  confirmation.
-- Swap the in-memory `SQLiteSession` for a file-backed one
-  (`SQLiteSession(session_id, "history.db")`) or a per-user session store if
-  you want chats to survive a page reload / server restart.
-- If `data/airports.csv` ever changes, re-run `scripts/load_airports.py` to
-  reload Postgres (it truncates and re-inserts, safe to re-run).
+- Let the user pick a different outbound leg for round trips (currently
+  only the top-ranked one is searched).
+- Mobile responsiveness hasn't been specifically tested.
+- Persist chat history across a page reload (currently in-memory per
+  WebSocket connection only).
+- If `backend/data/airports.csv` ever changes, re-run
+  `scripts/load_airports.py` to reload Postgres (it truncates and
+  re-inserts, safe to re-run).
