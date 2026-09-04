@@ -6,6 +6,7 @@ asyncpg
 langfuse
 openinference-instrumentation-openai-agents
 serpapi
+httpx
 bcrypt
 pyjwt
 email-validator
