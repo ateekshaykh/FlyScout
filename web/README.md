@@ -1,32 +1,54 @@
-# React + TypeScript + Vite
+# FlyScout — Frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+React + Vite + Tailwind + shadcn/ui. This is the whole frontend for the
+Flight Booking Assistant — landing page, JWT-gated login/register, and the
+chat dashboard all live here. See the [project root README](../README.md)
+for the full architecture, backend setup, and how to run both servers
+together.
 
-Currently, two official plugins are available:
+## Structure
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```
+src/
+  pages/         Landing, Login, Register, Dashboard
+  components/    Sidebar, ChatPanel, FlightCard, EditProfileDialog,
+                 shadcn/ui primitives under components/ui/
+  lib/
+    api.ts       axios client + typed calls to the backend's /api/auth/*
+    auth.tsx     AuthProvider/useAuth - JWT storage, login/register/logout
+    flights.ts   flight-card formatting (price/date/duration helpers)
+    theme.ts     dark/light mode persistence
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+## Run
+
+```bash
+npm install
+npm run dev
+```
+
+Opens on **http://localhost:5173**. Needs the backend running too (see the
+[project root README](../README.md)) — the dev server proxies nothing
+itself; `src/lib/api.ts` and `ChatPanel.tsx` talk to `VITE_API_BASE_URL`
+directly (defaults to `http://127.0.0.1:8000`, set in `.env.development`).
+
+## Notable implementation details
+
+- **Chat state bug (fixed, worth knowing about)**: don't mutate a `ref`
+  inside a `setState` updater function. React (in StrictMode) invokes
+  updater functions twice; a side effect in one leaks into the other,
+  which silently dropped every assistant message here until it was found.
+  See the comment in `ChatPanel.tsx`'s `onmessage` handler.
+- **Enter-to-submit** is handled explicitly via `onKeyDown` +
+  `form.requestSubmit()`, not left to the browser's implicit form
+  submission - more reliable across input methods.
+- **Round-trip flight cards**: the backend auto-picks the top-ranked
+  outbound leg (shown as a non-bookable summary card via
+  `<FlightCard variant="outbound-summary">`); the numbered, bookable cards
+  are the return options, each already priced for the full round trip.
+
+## Build tooling
+
+Scaffolded with Vite's `react-ts` template. Linting is via
+[Oxlint](https://oxc.rs) (`npm run lint`); no additional type-aware rules
+configured beyond the template defaults.
