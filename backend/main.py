@@ -6,10 +6,11 @@ in web/. Each WebSocket connection gets its own in-memory SQLiteSession, so
 conversation context is kept turn to turn for that browser tab.
 
 Three tools are wired up: lookup_airport_code (name/city/code -> IATA code,
-backed by Postgres - see airport_lookup.py), search_flights, and
-get_booking_link (both via SerpAPI's Google Flights engine - see
-flight_search.py). No actual booking/payment happens here - get_booking_link
-only resolves to the vendor's own booking page.
+backed by an in-memory index + OpenAI-embeddings semantic search - see
+airport_lookup.py), search_flights, and get_booking_link (both via SerpAPI's
+Google Flights engine - see flight_search.py). No actual booking/payment
+happens here - get_booking_link only resolves to the vendor's own booking
+page.
 """
 
 import logging
@@ -133,13 +134,12 @@ def build_agent() -> Agent:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    await airport_lookup.connect()
+    airport_lookup.load()
     await user_store.connect()
-    logger.info("Connected to Postgres (airport_lookup, user_store)")
+    logger.info("Loaded airport_lookup index; connected to Postgres (user_store)")
     try:
         yield
     finally:
-        await airport_lookup.close()
         await user_store.close()
         flush_tracing()
 

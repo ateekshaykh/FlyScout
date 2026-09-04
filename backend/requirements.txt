@@ -3,6 +3,7 @@ fastapi
 uvicorn[standard]
 python-dotenv
 asyncpg
+numpy
 langfuse
 openinference-instrumentation-openai-agents
 serpapi

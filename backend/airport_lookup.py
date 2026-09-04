@@ -1,13 +1,16 @@
 """
-IATA / city code lookup, backed by Postgres (see schema.sql).
+IATA / city code lookup, backed by an in-memory index built from
+data/airports.csv plus a precomputed semantic-search index
+(data/airport_index.npz, built by scripts/build_airport_index.py) - no
+database involved.
 
 Design:
-- No in-memory index of the dataset. Every resolve() call queries Postgres
-  directly - a connection pool (asyncpg) is opened once at startup and reused,
-  but the airport data itself always lives in, and is read from, the database.
-  A small per-process result cache (see _cache below) still avoids repeating
-  the exact same query twice, but there's no persistent copy of the table in
-  Python memory the way the earlier CSV-based version had.
+- Everything resolve() needs lives in process memory once load() has run:
+  the full CSV (a few thousand rows - trivial to hold in memory) for exact
+  lookups, plus L2-normalized OpenAI embeddings for every distinct city name
+  and airport name for the fuzzy tier. A small per-process result cache (see
+  _cache below) still avoids repeating the exact same query twice - and, for
+  the semantic tier, avoids a repeat embeddings API call for it.
 
 - City names are NOT globally unique. "Santiago" is both Santiago, Chile
   (SCL) and Santiago de Compostela, Spain (SCQ). A name match can therefore
@@ -19,43 +22,52 @@ Design:
     2. exact city IATA code          ("NYC")
     3. exact city name                ("New York")
     4. exact airport name             ("John F Kennedy International Airport")
-    5. fuzzy match - city names first, then airport names. Each fuzzy step
-       itself has two tiers, tried in order:
-         a. substring/prefix match (ILIKE)   - for partial names ("san fran")
-         b. Levenshtein edit distance         - for typos ("londn", "tokio")
-       This two-tier split exists because they solve different problems and
-       neither covers the other: plain edit distance ranks "san fran" BELOW
-       several wrong cities (a short prefix is "far" in edit-distance terms
-       from the long name it's a prefix of), while substring matching alone
-       doesn't help with actual misspellings. pg_trgm's similarity()/
-       word_similarity() were tried first and empirically rejected - measured
-       against the same test queries, similarity() ranked "San Francisco"
-       below three wrong cities for "san fran", and combining it with
-       word_similarity() made typo-correction worse, not better.
+    5. semantic match - city names first, then airport names. The query
+       text is embedded (OpenAI text-embedding-3-small, the same model the
+       index was built with) and compared by cosine similarity against every
+       distinct name's precomputed embedding (a plain dot product, since
+       both sides are L2-normalized). This one step handles both typos
+       ("tokio" -> Tokyo, similarity 0.90) and partial/colloquial names
+       ("san fran" -> San Francisco, 0.74) that the exact tiers above miss -
+       see scripts/build_airport_index.py for how the index itself is built.
+       Below SEMANTIC_MIN_SIMILARITY we don't guess at all (rejects
+       gibberish - "asdkjhasd" tops out around 0.35, well under the 0.45
+       floor). Other names within SEMANTIC_KEEP_WITHIN of the best score are
+       returned alongside it rather than dropped, so a genuinely close call
+       becomes "ask the user" instead of a silent wrong guess - e.g. "londn"
+       scores Londonderry 0.65 and London 0.58, too close to pick blind.
+       This replaces the earlier two-tier SQL approach (ILIKE substring,
+       then Postgres levenshtein()) with the one embedding lookup above.
   It stops at the first step that produces a result.
 """
 
 from __future__ import annotations
 
 import dataclasses
-import os
 from dataclasses import dataclass
 from pathlib import Path
 
-import asyncpg
+import numpy as np
 from agents import function_tool
 from dotenv import load_dotenv
+from openai import AsyncOpenAI
+
+from airport_data import load_airport_rows
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
 
-FUZZY_MAX_EDIT_DISTANCE = 2  # Levenshtein distance above which we don't bother guessing
-# Widen a fuzzy hit into multiple candidates only on an EXACT tie in edit
-# distance (0, not 1+) - edit distance is a small integer scale, so even
-# "one more edit than the best match" pulls in unrelated noise (e.g. for
-# "londn" at best-distance 1, allowing distance 2 also pulled in "Ronda,
-# Spain" and "Wonan, Taiwan" - real words, just not what anyone meant).
-FUZZY_KEEP_WITHIN = 0
-FUZZY_TOP_N = 5
+INDEX_PATH = Path(__file__).resolve().parent / "data" / "airport_index.npz"
+EMBEDDING_MODEL = "text-embedding-3-small"  # must match scripts/build_airport_index.py
+
+SEMANTIC_MIN_SIMILARITY = 0.45  # below this cosine similarity, don't guess - see module docstring
+# Widen a semantic hit into multiple candidates when another name scores
+# within this much of the best one - the embedding analogue of an
+# edit-distance tie. Empirically: real matches tend to separate by 0.1+
+# ("san fran" -> San Francisco 0.74 vs San Jose 0.61), while a genuine close
+# call like "londn" (Londonderry 0.65 vs London 0.58) sits well inside 0.08 -
+# so 0.08 catches the latter without merging in unrelated names on the former.
+SEMANTIC_KEEP_WITHIN = 0.08
+SEMANTIC_TOP_N = 8  # candidate pool size, before SEMANTIC_KEEP_WITHIN narrows it
 
 
 @dataclass(frozen=True)
@@ -66,11 +78,11 @@ class Candidate:
     city_name: str
     country_code: str
     country_name: str
-    match_type: str  # "iata" | "city_iata" | "city_name" | "airport_name" | "fuzzy"
-    score: float  # 100.0 for exact matches; a 0-100 confidence for fuzzy ones
+    match_type: str  # "iata" | "city_iata" | "city_name" | "airport_name" | "semantic"
+    score: float  # 100.0 for exact matches; a 0-100 confidence for semantic ones
 
 
-Row = dict  # one asyncpg Record, converted with dict(record)
+Row = dict
 
 
 def _normalize(text: str) -> str:
@@ -79,23 +91,65 @@ def _normalize(text: str) -> str:
 
 
 class AirportLookup:
-    """Answers place-name -> IATA code queries by querying Postgres directly."""
+    """Answers place-name -> IATA code queries from an in-memory index."""
 
     def __init__(self) -> None:
-        self._pool: asyncpg.Pool | None = None
+        self._by_iata: dict[str, Row] = {}
+        self._by_city_iata: dict[str, list[Row]] = {}
+        self._by_city_name: dict[str, list[Row]] = {}  # casefolded city_name/first-comma-part -> rows
+        self._by_airport_name: dict[str, list[Row]] = {}  # casefolded airport_name -> rows
+        self._rows_by_city_name: dict[str, list[Row]] = {}  # exact city_name (unfolded) -> rows
+        self._rows_by_airport_name: dict[str, list[Row]] = {}  # exact airport_name (unfolded) -> rows
+
+        self._city_names: np.ndarray | None = None
+        self._city_vectors: np.ndarray | None = None
+        self._airport_names: np.ndarray | None = None
+        self._airport_vectors: np.ndarray | None = None
+
+        self._client: AsyncOpenAI | None = None
         self._cache: dict[str, tuple[Candidate, ...]] = {}
 
-    async def connect(self, dsn: str | None = None) -> None:
-        self._pool = await asyncpg.create_pool(dsn or os.environ["DATABASE_URL"])
+    def load(self, index_path: Path | None = None) -> None:
+        """Loads the CSV and the semantic-search index into memory. Call
+        once at startup, before the first resolve()."""
+        for row in load_airport_rows():
+            iata = (row["iata"] or "").upper()
+            if iata:
+                self._by_iata[iata] = row
 
-    async def close(self) -> None:
-        if self._pool is not None:
-            await self._pool.close()
-            self._pool = None
+            city_iata = (row["city_iata"] or "").upper()
+            if city_iata:
+                self._by_city_iata.setdefault(city_iata, []).append(row)
+
+            city_name = row["city_name"]
+            if city_name:
+                self._rows_by_city_name.setdefault(city_name, []).append(row)
+                self._by_city_name.setdefault(city_name.casefold(), []).append(row)
+                first_part = city_name.split(",", 1)[0].strip()
+                if first_part.casefold() != city_name.casefold():
+                    self._by_city_name.setdefault(first_part.casefold(), []).append(row)
+
+            airport_name = row["airport_name"]
+            if airport_name:
+                self._rows_by_airport_name.setdefault(airport_name, []).append(row)
+                self._by_airport_name.setdefault(airport_name.casefold(), []).append(row)
+
+        data = np.load(index_path or INDEX_PATH)
+        indexed_model = str(data["model"])
+        if indexed_model != EMBEDDING_MODEL:
+            raise RuntimeError(
+                f"{INDEX_PATH} was built with embedding model {indexed_model!r}, but this "
+                f"code expects {EMBEDDING_MODEL!r}. Re-run scripts/build_airport_index.py."
+            )
+        self._city_names = data["city_names"]
+        self._city_vectors = data["city_vectors"]
+        self._airport_names = data["airport_names"]
+        self._airport_vectors = data["airport_vectors"]
+
+        self._client = AsyncOpenAI()
 
     # ------------------------------------------------------------------ #
-    # Candidate construction (pure functions - no I/O, unchanged in shape
-    # from the earlier CSV-backed version, just reading snake_case columns)
+    # Candidate construction (pure functions - no I/O)
     # ------------------------------------------------------------------ #
     @staticmethod
     def _airport_candidate(row: Row, match_type: str, score: float) -> Candidate:
@@ -180,164 +234,96 @@ class AirportLookup:
         return result
 
     async def _resolve_uncached(self, key: str) -> tuple[Candidate, ...]:
-        assert self._pool is not None, "call connect() before resolve()"
+        assert self._client is not None, "call load() before resolve()"
         code_key = key.upper()
 
         # 1. exact airport IATA code
-        row = await self._pool.fetchrow("SELECT * FROM airports WHERE iata = $1", code_key)
+        row = self._by_iata.get(code_key)
         if row is not None:
-            return (self._airport_candidate(dict(row), "iata", 100.0),)
+            return (self._airport_candidate(row, "iata", 100.0),)
 
         # 2. exact city IATA code
-        rows = await self._pool.fetch("SELECT * FROM airports WHERE city_iata = $1", code_key)
+        rows = self._by_city_iata.get(code_key)
         if rows:
-            return (self._city_candidate([dict(r) for r in rows], "city_iata", 100.0),)
+            return (self._city_candidate(rows, "city_iata", 100.0),)
 
         # 3. exact city name (also matches the part before a comma, e.g.
         # "Clovis" against the row whose real city_name is "Clovis, New Mexico")
-        rows = await self._pool.fetch(
-            """
-            SELECT * FROM airports
-            WHERE lower(city_name) = $1
-               OR lower(split_part(city_name, ',', 1)) = $1
-            """,
-            key,
-        )
+        rows = self._by_city_name.get(key)
         if rows:
-            return tuple(self._candidates_from_city_name_group([dict(r) for r in rows], "city_name"))
+            return tuple(self._candidates_from_city_name_group(rows, "city_name"))
 
         # 4. exact airport name
-        rows = await self._pool.fetch("SELECT * FROM airports WHERE lower(airport_name) = $1", key)
+        rows = self._by_airport_name.get(key)
         if rows:
-            candidates = (self._airport_candidate(dict(r), "airport_name", 100.0) for r in rows)
+            candidates = (self._airport_candidate(r, "airport_name", 100.0) for r in rows)
             # a few rows (mostly tiny regional strips) have no usable code at
             # all in this dataset - drop rather than return a blank code
             return tuple(c for c in candidates if c.code)
 
-        # 5. fuzzy fallback - city names first, then airport names
-        city_hit = await self._fuzzy_city(key)
+        # 5. semantic fallback - city names first, then airport names
+        city_hit = await self._semantic_city(key)
         if city_hit:
             return city_hit
 
-        return await self._fuzzy_airport(key)
+        return await self._semantic_airport(key)
 
     # ------------------------------------------------------------------ #
-    # Fuzzy matching - two tiers per column, see module docstring for why
+    # Semantic matching - see module docstring for the design/tuning notes
     # ------------------------------------------------------------------ #
-    async def _fuzzy_city(self, key: str) -> tuple[Candidate, ...]:
-        assert self._pool is not None
+    async def _embed_query(self, text: str) -> np.ndarray:
+        assert self._client is not None
+        resp = await self._client.embeddings.create(model=EMBEDDING_MODEL, input=[text])
+        vector = np.array(resp.data[0].embedding, dtype=np.float32)
+        return vector / np.linalg.norm(vector)
 
-        # tier A: substring/prefix match - handles partial names ("san fran").
-        # LIMIT is applied to DISTINCT city names, not raw rows - a city with
-        # many physical rows (NYC has 13) would otherwise fill the limit and
-        # starve out other, equally-valid, distinctly-named matches.
-        names = await self._pool.fetch(
-            """
-            SELECT DISTINCT city_name FROM airports
-            WHERE city_name ILIKE '%' || $1 || '%'
-               OR split_part(city_name, ',', 1) ILIKE '%' || $1 || '%'
-            LIMIT $2
-            """,
-            key,
-            FUZZY_TOP_N,
-        )
-        if names:
-            rows = await self._fetch_rows_for_city_names([n["city_name"] for n in names])
-            return tuple(self._candidates_from_rows_grouped_by_name(rows, "fuzzy", 90.0))
+    @staticmethod
+    def _top_within_margin(names: np.ndarray, similarities: np.ndarray) -> tuple[list[str], float]:
+        """Picks the best-scoring names, widening past the single best one to
+        include any others within SEMANTIC_KEEP_WITHIN of it. Returns an
+        empty list (rather than guessing) when even the best score is below
+        SEMANTIC_MIN_SIMILARITY."""
+        pool = np.argsort(-similarities)[:SEMANTIC_TOP_N]
+        best = float(similarities[pool[0]]) if len(pool) else -1.0
+        if best < SEMANTIC_MIN_SIMILARITY:
+            return [], best
+        close = [str(names[i]) for i in pool if similarities[i] >= best - SEMANTIC_KEEP_WITHIN]
+        return close, best
 
-        # tier B: edit-distance - handles typos ("londn", "tokio"). Same
-        # distinct-names-first shape, so tied matches (e.g. "londn" -> London
-        # UK / Kentucky / Canada, all edit-distance 1) all survive together.
-        ranked = await self._pool.fetch(
-            """
-            SELECT city_name,
-                   MIN(LEAST(
-                       levenshtein(lower(city_name), $1),
-                       levenshtein(lower(split_part(city_name, ',', 1)), $1)
-                   )) AS dist
-            FROM airports
-            GROUP BY city_name
-            HAVING MIN(LEAST(
-                       levenshtein(lower(city_name), $1),
-                       levenshtein(lower(split_part(city_name, ',', 1)), $1)
-                   )) <= $2
-            ORDER BY dist ASC
-            LIMIT $3
-            """,
-            key,
-            FUZZY_MAX_EDIT_DISTANCE,
-            FUZZY_TOP_N,
-        )
-        if not ranked:
+    async def _semantic_city(self, key: str) -> tuple[Candidate, ...]:
+        assert self._city_vectors is not None and self._city_names is not None
+        query_vector = await self._embed_query(key)
+        similarities = self._city_vectors @ query_vector
+        close_names, best = self._top_within_margin(self._city_names, similarities)
+        if not close_names:
             return ()
 
-        best_dist = ranked[0]["dist"]
-        close_names = [r["city_name"] for r in ranked if r["dist"] - best_dist <= FUZZY_KEEP_WITHIN]
-        rows = await self._fetch_rows_for_city_names(close_names)
-        max_len = max(len(n) for n in close_names)
-        score = 100.0 * (1 - (best_dist / max_len)) if max_len else 0.0
-        return tuple(self._candidates_from_rows_grouped_by_name(rows, "fuzzy", score))
+        rows: list[Row] = []
+        for name in close_names:
+            rows.extend(self._rows_by_city_name.get(name, []))
+        return tuple(self._candidates_from_rows_grouped_by_name(rows, "semantic", best * 100.0))
 
-    async def _fetch_rows_for_city_names(self, names: list[str]) -> list[Row]:
-        assert self._pool is not None
-        rows = await self._pool.fetch("SELECT * FROM airports WHERE city_name = ANY($1::text[])", names)
-        return [dict(r) for r in rows]
-
-    async def _fuzzy_airport(self, key: str) -> tuple[Candidate, ...]:
-        assert self._pool is not None
-
-        # tier A: substring/prefix match. Same distinct-name-first shape as
-        # _fuzzy_city, for the same reason (a name shared by several rows -
-        # e.g. the two "Regional Airport" rows found earlier - shouldn't be
-        # able to crowd the LIMIT and starve out other distinct matches).
-        names = await self._pool.fetch(
-            "SELECT DISTINCT airport_name FROM airports WHERE airport_name ILIKE '%' || $1 || '%' LIMIT $2",
-            key,
-            FUZZY_TOP_N,
-        )
-        if names:
-            rows = await self._fetch_rows_for_airport_names([n["airport_name"] for n in names])
-            candidates = (self._airport_candidate(r, "fuzzy", 90.0) for r in rows)
-            deduped = self._dedupe_by_code(candidates)
-            if deduped:
-                return deduped
-
-        # tier B: edit-distance
-        ranked = await self._pool.fetch(
-            """
-            SELECT airport_name, MIN(levenshtein(lower(airport_name), $1)) AS dist
-            FROM airports
-            GROUP BY airport_name
-            HAVING MIN(levenshtein(lower(airport_name), $1)) <= $2
-            ORDER BY dist ASC
-            LIMIT $3
-            """,
-            key,
-            FUZZY_MAX_EDIT_DISTANCE,
-            FUZZY_TOP_N,
-        )
-        if not ranked:
+    async def _semantic_airport(self, key: str) -> tuple[Candidate, ...]:
+        assert self._airport_vectors is not None and self._airport_names is not None
+        query_vector = await self._embed_query(key)
+        similarities = self._airport_vectors @ query_vector
+        close_names, best = self._top_within_margin(self._airport_names, similarities)
+        if not close_names:
             return ()
 
-        best_dist = ranked[0]["dist"]
-        close_names = [r["airport_name"] for r in ranked if r["dist"] - best_dist <= FUZZY_KEEP_WITHIN]
-        rows = await self._fetch_rows_for_airport_names(close_names)
-        max_len = max(len(n) for n in close_names)
-        score = 100.0 * (1 - (best_dist / max_len)) if max_len else 0.0
-        candidates = (self._airport_candidate(r, "fuzzy", score) for r in rows)
+        rows: list[Row] = []
+        for name in close_names:
+            rows.extend(self._rows_by_airport_name.get(name, []))
+        candidates = (self._airport_candidate(r, "semantic", best * 100.0) for r in rows)
         return self._dedupe_by_code(candidates)
-
-    async def _fetch_rows_for_airport_names(self, names: list[str]) -> list[Row]:
-        assert self._pool is not None
-        rows = await self._pool.fetch("SELECT * FROM airports WHERE airport_name = ANY($1::text[])", names)
-        return [dict(r) for r in rows]
 
     def _candidates_from_rows_grouped_by_name(
         self, rows: list[Row], match_type: str, score: float
     ) -> list[Candidate]:
         """Like _candidates_from_city_name_group, but rows may span several
-        DIFFERENT city names (fuzzy tier can match multiple names at once) -
-        group by name first, then reuse the ambiguity-aware grouping per name."""
+        DIFFERENT city names (the semantic tier can match multiple names at
+        once) - group by name first, then reuse the ambiguity-aware grouping
+        per name."""
         by_name: dict[str, list[Row]] = {}
         for row in rows:
             by_name.setdefault(row["city_name"], []).append(row)
@@ -363,9 +349,8 @@ class AirportLookup:
         return tuple(result)
 
 
-# Module-level singleton. Unlike the CSV-backed version, this does NOT load
-# anything at import time - call `await airport_lookup.connect()` once (e.g.
-# in your app's startup hook) before the first resolve().
+# Module-level singleton - call `airport_lookup.load()` once (e.g. in your
+# app's startup hook) before the first resolve().
 airport_lookup = AirportLookup()
 
 
@@ -407,7 +392,7 @@ if __name__ == "__main__":
     import asyncio
 
     async def _demo() -> None:
-        await airport_lookup.connect()
+        airport_lookup.load()
         demo_queries = [
             "JFK",
             "NYC",
@@ -415,6 +400,7 @@ if __name__ == "__main__":
             "santiago",
             "san fran",
             "londn",
+            "tokio",
             "asdkjhasd",
         ]
         for q in demo_queries:
@@ -424,6 +410,5 @@ if __name__ == "__main__":
                     f"  {c.code:>4}  ({c.level:7})  {c.name}, {c.country_name}  "
                     f"[{c.match_type}, score={c.score:.1f}]"
                 )
-        await airport_lookup.close()
 
     asyncio.run(_demo())
