@@ -1,8 +1,10 @@
 import axios from "axios"
 
 // http://127.0.0.1:8000 in dev (see .env.development); override with
-// VITE_API_BASE_URL for a deployed backend.
-export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8000"
+// VITE_API_BASE_URL for a deployed backend. `||` (not `??`) deliberately -
+// an unset build arg bakes in as an empty string, not undefined/null, so
+// `??` alone wouldn't fall back to the default (see web/Dockerfile).
+export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000"
 
 export const api = axios.create({
   baseURL: API_BASE_URL,
