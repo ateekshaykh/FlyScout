@@ -18,7 +18,7 @@ omitted.
 import logging
 import os
 
-logger = logging.getLogger("flight-assistant")
+logger = logging.getLogger("flyscout")
 
 _langfuse_client = None  # set only if tracing actually got enabled
 

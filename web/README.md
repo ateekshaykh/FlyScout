@@ -1,10 +1,9 @@
 # FlyScout — Frontend
 
-React + Vite + Tailwind + shadcn/ui. This is the whole frontend for the
-Flight Booking Assistant — landing page, JWT-gated login/register, and the
-chat dashboard all live here. See the [project root README](../README.md)
-for the full architecture, backend setup, and how to run both servers
-together.
+React + Vite + Tailwind + shadcn/ui. This is the whole frontend for
+FlyScout — landing page, JWT-gated login/register, and the chat dashboard
+all live here. See the [project root README](../README.md) for the full
+architecture, backend setup, and how to run both servers together.
 
 ## Structure
 
@@ -31,6 +30,10 @@ Opens on **http://localhost:5173**. Needs the backend running too (see the
 [project root README](../README.md)) — the dev server proxies nothing
 itself; `src/lib/api.ts` and `ChatPanel.tsx` talk to `VITE_API_BASE_URL`
 directly (defaults to `http://127.0.0.1:8000`, set in `.env.development`).
+
+Can also run in Docker (a static build served by nginx - see `Dockerfile`)
+as part of the project root's `docker-compose.yml`; see the "run in Docker"
+section of the [project root README](../README.md).
 
 ## Notable implementation details
 

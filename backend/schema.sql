@@ -1,4 +1,4 @@
--- Flight Booking Assistant - users table
+-- FlyScout - users table
 --
 -- Run once against a fresh database:
 --   psql "$DATABASE_URL" -f schema.sql

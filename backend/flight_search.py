@@ -41,7 +41,7 @@ import httpx
 import serpapi
 from agents import RunContextWrapper, function_tool
 
-logger = logging.getLogger("flight-assistant")
+logger = logging.getLogger("flyscout")
 
 _TRAVEL_CLASS = {
     "economy": 1,

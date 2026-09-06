@@ -1,7 +1,9 @@
+name: flyscout
+
 services:
   postgres:
     image: postgres:16
-    container_name: flight-assistant-db
+    container_name: flyscout-db
     restart: unless-stopped
     environment:
       POSTGRES_USER: flightapp

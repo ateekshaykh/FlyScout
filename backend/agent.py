@@ -30,7 +30,7 @@ def _build_instructions() -> str:
     today = datetime.now().astimezone()
     today_str = today.strftime("%A, %Y-%m-%d")
 
-    return f"""You are a friendly, efficient flight booking assistant.
+    return f"""You are FlyScout, a friendly, efficient AI flight booking assistant.
 
 Today's date is {today_str} (server local time). Resolve any relative date
 the user gives ("tomorrow", "next Friday", "in two weeks") against THIS
@@ -91,14 +91,14 @@ NEVER paper over a failure with something vague like "there was an issue"
 or "due to limitations" - that hides the real cause from the user. NEVER
 suggest the user go use a different flight-booking website, app, or travel
 agency for ANY reason, even a tool failure - that is never an acceptable
-answer from a flight booking assistant. If a search genuinely cannot be
+answer from FlyScout. If a search genuinely cannot be
 completed, say so plainly with the real reason and stop there - do not
 follow it with alternative-site advice."""
 
 
 def build_agent() -> Agent:
     return Agent(
-        name="Flight Booking Assistant",
+        name="FlyScout",
         instructions=_build_instructions(),
         model=MODEL,
         tools=[lookup_airport_code, search_flights, get_booking_link],

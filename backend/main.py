@@ -1,5 +1,5 @@
 """
-Flight Booking Assistant - backend
+FlyScout - backend
 
 An API-only FastAPI server (auth + WebSocket chat) for the React frontend
 in web/. Each WebSocket connection gets its own in-memory SQLiteSession, so
@@ -32,7 +32,7 @@ from users import user_store
 load_dotenv()  # reads backend/.env (OPENAI_API_KEY=...) into the environment
 
 logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger("flight-assistant")
+logger = logging.getLogger("flyscout")
 
 setup_tracing()  # must run before any Agent/Runner is created (agent.build_agent())
 
@@ -49,7 +49,7 @@ async def lifespan(app: FastAPI):
         flush_tracing()
 
 
-app = FastAPI(title="Flight Booking Assistant", lifespan=lifespan)
+app = FastAPI(title="FlyScout", lifespan=lifespan)
 
 # CORS: the React app (web/) runs on its own dev-server port, separate from
 # this API - browsers block cross-origin fetch/WebSocket without this.
@@ -70,7 +70,7 @@ app.include_router(auth_router)
 
 @app.get("/")
 async def health() -> dict:
-    return {"status": "ok", "service": "flight-booking-assistant-api", "frontend": "see web/"}
+    return {"status": "ok", "service": "flyscout-api", "frontend": "see web/"}
 
 
 async def _run_chat_loop(websocket: WebSocket) -> None:
