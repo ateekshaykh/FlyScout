@@ -4,6 +4,7 @@ uvicorn[standard]
 python-dotenv
 asyncpg
 numpy
+faiss-cpu
 langfuse
 openinference-instrumentation-openai-agents
 serpapi

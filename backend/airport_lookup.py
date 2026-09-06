@@ -25,8 +25,10 @@ Design:
     5. semantic match - city names first, then airport names. The query
        text is embedded (OpenAI text-embedding-3-small, the same model the
        index was built with) and compared by cosine similarity against every
-       distinct name's precomputed embedding (a plain dot product, since
-       both sides are L2-normalized). This one step handles both typos
+       distinct name's precomputed embedding, via a FAISS IndexFlatIP (exact
+       nearest-neighbor search - not approximate - which is equivalent to a
+       plain dot product since both sides are L2-normalized). This one step
+       handles both typos
        ("tokio" -> Tokyo, similarity 0.90) and partial/colloquial names
        ("san fran" -> San Francisco, 0.74) that the exact tiers above miss -
        see scripts/build_airport_index.py for how the index itself is built.
@@ -47,6 +49,7 @@ import dataclasses
 from dataclasses import dataclass
 from pathlib import Path
 
+import faiss
 import numpy as np
 from agents import function_tool
 from dotenv import load_dotenv
@@ -102,9 +105,9 @@ class AirportLookup:
         self._rows_by_airport_name: dict[str, list[Row]] = {}  # exact airport_name (unfolded) -> rows
 
         self._city_names: np.ndarray | None = None
-        self._city_vectors: np.ndarray | None = None
+        self._city_index: faiss.Index | None = None
         self._airport_names: np.ndarray | None = None
-        self._airport_vectors: np.ndarray | None = None
+        self._airport_index: faiss.Index | None = None
 
         self._client: AsyncOpenAI | None = None
         self._cache: dict[str, tuple[Candidate, ...]] = {}
@@ -142,11 +145,21 @@ class AirportLookup:
                 f"code expects {EMBEDDING_MODEL!r}. Re-run scripts/build_airport_index.py."
             )
         self._city_names = data["city_names"]
-        self._city_vectors = data["city_vectors"]
+        self._city_index = self._build_index(data["city_vectors"])
         self._airport_names = data["airport_names"]
-        self._airport_vectors = data["airport_vectors"]
+        self._airport_index = self._build_index(data["airport_vectors"])
 
         self._client = AsyncOpenAI()
+
+    @staticmethod
+    def _build_index(vectors: np.ndarray) -> faiss.Index:
+        """Vectors are already L2-normalized (see build_airport_index.py), so
+        inner product == cosine similarity - IndexFlatIP does exact (not
+        approximate) nearest-neighbor search, so results are identical to
+        the plain numpy dot product this replaced."""
+        index = faiss.IndexFlatIP(vectors.shape[1])
+        index.add(vectors)
+        return index
 
     # ------------------------------------------------------------------ #
     # Candidate construction (pure functions - no I/O)
@@ -278,23 +291,24 @@ class AirportLookup:
         return vector / np.linalg.norm(vector)
 
     @staticmethod
-    def _top_within_margin(names: np.ndarray, similarities: np.ndarray) -> tuple[list[str], float]:
-        """Picks the best-scoring names, widening past the single best one to
-        include any others within SEMANTIC_KEEP_WITHIN of it. Returns an
-        empty list (rather than guessing) when even the best score is below
+    def _top_within_margin(names: np.ndarray, index: faiss.Index, query_vector: np.ndarray) -> tuple[list[str], float]:
+        """Runs the FAISS top-SEMANTIC_TOP_N search, then picks the
+        best-scoring names, widening past the single best one to include any
+        others within SEMANTIC_KEEP_WITHIN of it. Returns an empty list
+        (rather than guessing) when even the best score is below
         SEMANTIC_MIN_SIMILARITY."""
-        pool = np.argsort(-similarities)[:SEMANTIC_TOP_N]
-        best = float(similarities[pool[0]]) if len(pool) else -1.0
+        scores, idxs = index.search(query_vector.reshape(1, -1), SEMANTIC_TOP_N)
+        scores, idxs = scores[0], idxs[0]
+        best = float(scores[0]) if len(idxs) and idxs[0] != -1 else -1.0
         if best < SEMANTIC_MIN_SIMILARITY:
             return [], best
-        close = [str(names[i]) for i in pool if similarities[i] >= best - SEMANTIC_KEEP_WITHIN]
+        close = [str(names[i]) for i, s in zip(idxs, scores) if i != -1 and s >= best - SEMANTIC_KEEP_WITHIN]
         return close, best
 
     async def _semantic_city(self, key: str) -> tuple[Candidate, ...]:
-        assert self._city_vectors is not None and self._city_names is not None
+        assert self._city_index is not None and self._city_names is not None
         query_vector = await self._embed_query(key)
-        similarities = self._city_vectors @ query_vector
-        close_names, best = self._top_within_margin(self._city_names, similarities)
+        close_names, best = self._top_within_margin(self._city_names, self._city_index, query_vector)
         if not close_names:
             return ()
 
@@ -304,10 +318,9 @@ class AirportLookup:
         return tuple(self._candidates_from_rows_grouped_by_name(rows, "semantic", best * 100.0))
 
     async def _semantic_airport(self, key: str) -> tuple[Candidate, ...]:
-        assert self._airport_vectors is not None and self._airport_names is not None
+        assert self._airport_index is not None and self._airport_names is not None
         query_vector = await self._embed_query(key)
-        similarities = self._airport_vectors @ query_vector
-        close_names, best = self._top_within_margin(self._airport_names, similarities)
+        close_names, best = self._top_within_margin(self._airport_names, self._airport_index, query_vector)
         if not close_names:
             return ()
 
