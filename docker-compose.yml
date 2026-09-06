@@ -14,5 +14,33 @@ services:
     volumes:
       - flight_assistant_pgdata:/var/lib/postgresql/data
 
+  backend:
+    build: ./backend
+    container_name: flyscout-backend
+    restart: unless-stopped
+    depends_on:
+      - postgres
+    env_file:
+      - ./backend/.env
+    environment:
+      # Overrides the .env value (which points at localhost:5432, correct
+      # for running the backend directly on the host, not from a
+      # container) - "postgres" here is the other service's name above,
+      # which Docker's internal DNS resolves for us.
+      DATABASE_URL: postgresql://flightapp:flightapp_dev_password@postgres:5432/flight_assistant
+    ports:
+      - "8000:8000"
+
+  frontend:
+    build: ./web
+    container_name: flyscout-web
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      # Same port the Vite dev server uses, so "open localhost:5173" stays
+      # correct whichever way you chose to run the frontend.
+      - "5173:80"
+
 volumes:
   flight_assistant_pgdata:

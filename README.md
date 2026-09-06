@@ -56,8 +56,8 @@ click through to book on the airline's own site. Built on the
   monthly search quota on the free tier - a single one-way search can cost
   up to 6 SerpAPI calls (1 search + up to 5 booking-link resolutions), so
   it burns through quota faster than it looks.
-- **Docker** — for local Postgres ([docker-compose.yml](docker-compose.yml) at the project root), which now only backs user accounts.
-- **Node.js** — for the `web/` frontend.
+- **Docker** — for local Postgres ([docker-compose.yml](docker-compose.yml) at the project root); optionally the backend and frontend too, see "run everything in Docker" below.
+- **Node.js** — for the `web/` frontend (unless you're running it via Docker instead).
 - **Langfuse account** (optional) — free at [cloud.langfuse.com](https://cloud.langfuse.com). Skip it
   and tracing is just disabled.
 
@@ -70,9 +70,10 @@ python -m venv .venv
 .venv\Scripts\activate        # Windows
 pip install -r requirements.txt
 
-# 2. Local Postgres
+# 2. Local Postgres (just this one service - see "run everything in
+# Docker" below if you want the backend/frontend containerized too)
 cd ..
-docker compose up -d
+docker compose up -d postgres
 
 # 3. Environment variables
 cd backend
@@ -84,7 +85,7 @@ notepad .env
 # Leave the LANGFUSE_* lines blank to skip tracing.
 
 # 4. Create the users table
-docker exec -i flight-assistant-db psql -U flightapp -d flight_assistant < schema.sql
+docker exec -i flyscout-db psql -U flightapp -d flight_assistant < schema.sql
 
 # 5. Build the airport semantic-search index (reads data/airports.csv, calls
 # the OpenAI embeddings API, writes data/airport_index.npz - a few minutes
@@ -118,13 +119,57 @@ up/in, dashboard). The backend on `:8000` is API-only; visiting it directly
 just returns a JSON health check.
 
 (If you ever stop the Postgres container, start it again with
-`docker compose up -d` from the project root before running the backend.)
+`docker compose up -d postgres` from the project root before running the
+backend.)
+
+### Or: run everything in Docker
+
+`docker-compose.yml` has all three pieces - `postgres`, `backend`
+([backend/Dockerfile](backend/Dockerfile)), and `frontend`
+([web/Dockerfile](web/Dockerfile), a static build served by nginx) - if you'd
+rather not run Python or Node locally at all. Both app images bake in
+whatever's on disk at build time, so do steps 1-5 above first (`backend/.env`
+filled in, and the semantic-search index built) if you haven't, then:
+
+```bash
+docker compose up -d --build   # builds+starts all three containers
+```
+
+Open **http://localhost:5173** same as the non-Docker flow - that port now
+serves the nginx-hosted frontend instead of the Vite dev server. The
+backend container reads `backend/.env` the same as running it directly
+(`OPENAI_API_KEY`, `SERPAPI_API_KEY`, `LANGFUSE_*`, etc.) - except
+`DATABASE_URL`, which docker-compose overrides to point at the `postgres`
+*container* (`postgres:5432`) instead of `localhost:5432`, since `localhost`
+inside the backend container isn't the host machine.
+
+Langfuse itself stays exactly as before - it's Langfuse Cloud, just two API
+keys in `.env`, no container of its own needed.
+
+Rebuild after changing backend or frontend code:
+
+```bash
+docker compose up -d --build backend
+docker compose up -d --build frontend
+```
+
+Logs / stop:
+
+```bash
+docker compose logs -f backend    # or: frontend, postgres
+docker compose down                # stops all three, keeps the DB volume
+```
+
+Mix-and-match works too - e.g. `docker compose up -d postgres backend` plus
+`npm run dev` in `web/` if you want to iterate on the frontend with hot
+reload while the backend runs in Docker.
 
 ## Project layout
 
 ```
 backend/
   main.py            FastAPI app: CORS, auth routes, the chat WebSocket
+  agent.py           builds the Agent - instructions, model, tool wiring
   auth.py            JWT issue/verify
   auth_routes.py      /api/auth/register, /login, /me (GET + PATCH)
   users.py           Postgres-backed user accounts (bcrypt)
@@ -140,7 +185,9 @@ web/
   src/pages/         Landing, Login, Register, Dashboard
   src/components/     Sidebar, ChatPanel, FlightCard, auth dialog, shadcn/ui primitives
   src/lib/           api client, auth context, flight-card formatting helpers
-docker-compose.yml   local Postgres (user accounts only)
+  Dockerfile         build the Vite app, serve it via nginx
+  nginx.conf         SPA fallback (routes like /login -> index.html)
+docker-compose.yml   postgres (user accounts) + backend + frontend
 ```
 
 ## Next steps
