@@ -2,6 +2,7 @@ import { Link } from "react-router-dom"
 import { ArrowRight, MessageCircle, ShieldCheck, Sparkles, TrendingDown } from "lucide-react"
 
 import { BrandLogo } from "@/components/BrandLogo"
+import { ThemeToggle } from "@/components/ThemeToggle"
 import { buttonVariants } from "@/components/ui/button"
 
 const FEATURES = [
@@ -25,6 +26,8 @@ const FEATURES = [
 export default function Landing() {
   return (
     <div className="flex flex-col bg-background">
+      <ThemeToggle className="fixed top-4 right-4 z-50" />
+
       {/* Hero */}
       <section className="flex min-h-svh flex-col items-center justify-center gap-8 px-4 py-16 text-center">
         {/* Centered, same as the login/register pages. */}
