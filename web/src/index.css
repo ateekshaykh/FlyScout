@@ -14,12 +14,13 @@
   --card-foreground: oklch(0.145 0 0);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.145 0 0);
-  /* Brand indigo (~indigo-600) - buttons, links, focus rings all pull from
+  /* Brand purple (~purple-600) - buttons, links, focus rings all pull from
      this one value, instead of each page hardcoding its own slate-900/etc.
-     Sits between the sky/purple gradient's two stops below. See
-     BrandLogo/Landing/Login/Register/Sidebar/FlightCard for the migration
-     this replaces. */
-  --primary: oklch(0.511 0.262 276.966);
+     Deliberately the SAME value as --brand-to below (the gradient's purple
+     stop) - not just a nearby hue - so the solid button/logo color matches
+     the gradient text exactly. See BrandLogo/Landing/Login/Register/
+     Sidebar/FlightCard for the migration this replaces. */
+  --primary: oklch(0.558 0.288 302.321);
   --primary-foreground: oklch(1 0 0);
   --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
@@ -30,7 +31,7 @@
   --destructive: oklch(0.577 0.245 27.325);
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
-  --ring: oklch(0.511 0.262 276.966 / 45%);
+  --ring: oklch(0.558 0.288 302.321 / 45%);
   /* Decorative two-color accent (landing hero, sparkle badge) - kept
      separate from --primary since a gradient never works as a flat button
      fill, but still centralized here rather than hardcoded per page. */
@@ -108,10 +109,10 @@ body {
   --card-foreground: oklch(0.985 0 0);
   --popover: oklch(0.205 0 0);
   --popover-foreground: oklch(0.985 0 0);
-  /* Slightly lighter indigo (~indigo-500) than light mode's primary - needs
-     to read clearly against a dark background. White text stays legible on
-     it at this lightness, unlike the near-black pairing sky-400 needed. */
-  --primary: oklch(0.585 0.233 277.117);
+  /* Same value as --brand-to below (dark mode's slightly lighter gradient
+     purple stop) - matches light mode's approach of pinning --primary to
+     the gradient's purple end exactly. White text stays legible on it. */
+  --primary: oklch(0.627 0.265 303.9);
   --primary-foreground: oklch(1 0 0);
   --secondary: oklch(0.269 0 0);
   --secondary-foreground: oklch(0.985 0 0);
@@ -122,7 +123,7 @@ body {
   --destructive: oklch(0.704 0.191 22.216);
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.585 0.233 277.117 / 45%);
+  --ring: oklch(0.627 0.265 303.9 / 45%);
   --brand-from: oklch(0.746 0.16 232.661);
   --brand-to: oklch(0.627 0.265 303.9);
   --chart-1: oklch(0.87 0 0);

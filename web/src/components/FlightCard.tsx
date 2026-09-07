@@ -11,6 +11,7 @@ import {
   stopsLabel,
   type FlightCardData,
 } from "@/lib/flights"
+import { cn } from "@/lib/utils"
 
 /** Real airline logo (from Google's own CDN, via SerpAPI) when we have one
  * and it loads; falls back to the plain colored dot otherwise - missing
@@ -121,7 +122,7 @@ export function FlightCard({ flight, variant = "bookable" }: FlightCardProps) {
                 href={flight.booking_url!}
                 target="_blank"
                 rel="noopener noreferrer"
-                className={buttonVariants({ className: ctaClassName })}
+                className={cn(buttonVariants({ className: ctaClassName }))}
               >
                 Select
               </a>
