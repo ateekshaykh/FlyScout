@@ -57,7 +57,7 @@ export function EditProfileDialog({ open, onOpenChange }: { open: boolean; onOpe
           </DialogHeader>
 
           <div className="space-y-2 py-4">
-            <Label htmlFor="profile-name" className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
+            <Label htmlFor="profile-name" className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
               Name
             </Label>
             <Input
@@ -68,7 +68,7 @@ export function EditProfileDialog({ open, onOpenChange }: { open: boolean; onOpe
               required
             />
             {error && (
-              <p role="alert" className="text-sm text-red-600">
+              <p role="alert" className="text-sm text-destructive">
                 {error}
               </p>
             )}
@@ -78,7 +78,7 @@ export function EditProfileDialog({ open, onOpenChange }: { open: boolean; onOpe
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={submitting || !name.trim()} className="bg-slate-900 text-white hover:bg-slate-800">
+            <Button type="submit" disabled={submitting || !name.trim()}>
               {submitting ? "Saving…" : "Save"}
             </Button>
           </DialogFooter>

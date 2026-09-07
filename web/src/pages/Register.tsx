@@ -36,16 +36,16 @@ export default function Register() {
 
   return (
     <AuthLayout>
-      <h1 className="text-2xl font-bold text-slate-900">Create your account</h1>
-      <p className="mt-2 text-sm text-slate-500">Sign up to start searching flights with FlyScout.</p>
+      <h1 className="text-2xl font-bold text-foreground">Create your account</h1>
+      <p className="mt-2 text-sm text-muted-foreground">Sign up to start searching flights with FlyScout.</p>
 
       <form onSubmit={handleSubmit} className="mt-8 space-y-5">
         <div className="space-y-2">
-          <Label htmlFor="name" className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
+          <Label htmlFor="name" className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
             Name
           </Label>
           <div className="relative">
-            <User className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <User className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               id="name"
               autoComplete="name"
@@ -59,11 +59,11 @@ export default function Register() {
         </div>
 
         <div className="space-y-2">
-          <Label htmlFor="email" className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
+          <Label htmlFor="email" className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
             Email
           </Label>
           <div className="relative">
-            <Mail className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <Mail className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               id="email"
               type="email"
@@ -78,11 +78,11 @@ export default function Register() {
         </div>
 
         <div className="space-y-2">
-          <Label htmlFor="password" className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
+          <Label htmlFor="password" className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
             Password
           </Label>
           <div className="relative">
-            <Lock className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <Lock className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               id="password"
               type="password"
@@ -98,24 +98,20 @@ export default function Register() {
         </div>
 
         {error && (
-          <p role="alert" className="text-sm text-red-600">
+          <p role="alert" className="text-sm text-destructive">
             {error}
           </p>
         )}
 
-        <Button
-          type="submit"
-          disabled={submitting}
-          className="h-11 w-full rounded-xl bg-slate-900 text-base font-semibold text-white hover:bg-slate-800"
-        >
+        <Button type="submit" disabled={submitting} className="h-11 w-full rounded-xl text-base font-semibold">
           {submitting ? "Creating account…" : "Create account"}
           {!submitting && <ArrowRight className="h-4 w-4" />}
         </Button>
       </form>
 
-      <p className="mt-6 text-center text-sm text-slate-500">
+      <p className="mt-6 text-center text-sm text-muted-foreground">
         Already have an account?{" "}
-        <Link to="/login" className="font-semibold text-sky-600 hover:underline">
+        <Link to="/login" className="font-semibold text-primary hover:underline">
           Sign in
         </Link>
       </p>

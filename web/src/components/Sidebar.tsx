@@ -41,31 +41,23 @@ export function Sidebar({ onNewChat }: { onNewChat: () => void }) {
   }
 
   return (
-    <aside className="flex h-full w-60 shrink-0 flex-col border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950">
+    <aside className="flex h-full w-60 shrink-0 flex-col border-r border-border bg-background">
       <div className="flex items-center gap-2 px-4 py-4">
-        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-900">
-          <Plane className="h-4 w-4 -rotate-45 text-sky-400" />
+        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary">
+          <Plane className="h-4 w-4 -rotate-45 text-primary-foreground" />
         </div>
-        <span className="text-lg font-bold text-slate-900 dark:text-white">FlyScout</span>
+        <span className="text-lg font-bold text-foreground">FlyScout</span>
       </div>
 
       <div className="flex-1 px-3">
-        <Button
-          onClick={onNewChat}
-          variant="outline"
-          className="w-full justify-start gap-2 rounded-xl border-slate-200 text-slate-700 dark:border-slate-800 dark:text-slate-200"
-        >
+        <Button onClick={onNewChat} variant="outline" className="w-full justify-start gap-2 rounded-xl">
           <Plus className="h-4 w-4" />
           New chat
         </Button>
       </div>
 
       <div className="space-y-1 px-3 pb-3">
-        <Button
-          onClick={toggleTheme}
-          variant="ghost"
-          className="w-full justify-start gap-2 text-slate-600 dark:text-slate-300"
-        >
+        <Button onClick={toggleTheme} variant="ghost" className="w-full justify-start gap-2 text-muted-foreground">
           {/* Label names the mode you'll SWITCH TO, matching the icon - not the current mode. */}
           {theme === "light" ? (
             <>
@@ -87,15 +79,17 @@ export function Sidebar({ onNewChat }: { onNewChat: () => void }) {
             <button
               type="button"
               onClick={() => setEditProfileOpen(true)}
-              className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-900"
+              className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left hover:bg-muted"
               title="Edit profile"
             >
               <Avatar className="h-8 w-8">
-                <AvatarFallback className="bg-slate-900 text-xs text-white">{initials(user.name)}</AvatarFallback>
+                <AvatarFallback className="bg-primary text-xs text-primary-foreground">
+                  {initials(user.name)}
+                </AvatarFallback>
               </Avatar>
               <div className="min-w-0">
-                <div className="truncate text-sm font-medium text-slate-900 dark:text-white">{user.name}</div>
-                <div className="truncate text-xs text-slate-500">{user.email}</div>
+                <div className="truncate text-sm font-medium text-foreground">{user.name}</div>
+                <div className="truncate text-xs text-muted-foreground">{user.email}</div>
               </div>
             </button>
             <EditProfileDialog open={editProfileOpen} onOpenChange={setEditProfileOpen} />
@@ -105,7 +99,7 @@ export function Sidebar({ onNewChat }: { onNewChat: () => void }) {
         <Button
           onClick={handleSignOut}
           variant="ghost"
-          className="w-full justify-start gap-2 text-slate-600 hover:text-red-600 dark:text-slate-300"
+          className="w-full justify-start gap-2 text-muted-foreground hover:text-destructive"
         >
           <LogOut className="h-4 w-4" />
           Sign out

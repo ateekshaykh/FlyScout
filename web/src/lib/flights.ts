@@ -85,7 +85,7 @@ export function deriveRoute(flights: FlightCardData[], outbound: FlightCardData 
 const DOT_COLORS = ["bg-orange-500", "bg-red-500", "bg-purple-500", "bg-blue-500", "bg-emerald-500", "bg-amber-500"]
 
 export function airlineDotColor(airline: string | null): string {
-  if (!airline) return "bg-slate-400"
+  if (!airline) return "bg-muted-foreground"
   let hash = 0
   for (let i = 0; i < airline.length; i++) hash = (hash * 31 + airline.charCodeAt(i)) >>> 0
   return DOT_COLORS[hash % DOT_COLORS.length]

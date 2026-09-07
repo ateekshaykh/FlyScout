@@ -134,7 +134,7 @@ export function ChatPanel({ onRouteUpdate }: { onRouteUpdate?: (route: RouteInfo
     <div className="flex h-full flex-col">
       <div ref={scrollRef} className="flex-1 space-y-4 overflow-y-auto px-4 py-6 sm:px-8">
         {items.length === 0 && (
-          <p className="text-sm text-slate-400 dark:text-slate-500">
+          <p className="text-sm text-muted-foreground">
             Ask FlyScout anything, e.g. "find one-way flights BOM to DEL tomorrow".
           </p>
         )}
@@ -142,7 +142,7 @@ export function ChatPanel({ onRouteUpdate }: { onRouteUpdate?: (route: RouteInfo
           if (item.kind === "user") {
             return (
               <div key={item.id} className="flex justify-end">
-                <div className="max-w-[80%] rounded-2xl rounded-br-sm bg-slate-900 px-4 py-2 text-sm text-white dark:bg-white dark:text-slate-900">
+                <div className="max-w-[80%] rounded-2xl rounded-br-sm bg-primary px-4 py-2 text-sm text-primary-foreground">
                   {item.text}
                 </div>
               </div>
@@ -151,13 +151,11 @@ export function ChatPanel({ onRouteUpdate }: { onRouteUpdate?: (route: RouteInfo
           if (item.kind === "assistant") {
             return (
               <div key={item.id} className="flex justify-start">
-                <div className="prose prose-sm dark:prose-invert max-w-[80%] rounded-2xl rounded-bl-sm border border-slate-200 bg-white px-4 py-2 text-slate-800 dark:border-slate-800 dark:bg-slate-800 dark:text-slate-100">
+                <div className="prose prose-sm dark:prose-invert max-w-[80%] rounded-2xl rounded-bl-sm border border-border bg-card px-4 py-2 text-card-foreground">
                   <ReactMarkdown
                     remarkPlugins={[remarkGfm]}
                     components={{
-                      a: (props) => (
-                        <a {...props} target="_blank" rel="noopener noreferrer" className="text-sky-600 dark:text-sky-400" />
-                      ),
+                      a: (props) => <a {...props} target="_blank" rel="noopener noreferrer" className="text-primary" />,
                     }}
                   >
                     {item.text}
@@ -179,19 +177,19 @@ export function ChatPanel({ onRouteUpdate }: { onRouteUpdate?: (route: RouteInfo
           return (
             <p
               key={item.id}
-              className={`text-center text-xs ${item.tone === "error" ? "text-red-500" : "text-slate-400 dark:text-slate-500"}`}
+              className={`text-center text-xs ${item.tone === "error" ? "text-destructive" : "text-muted-foreground"}`}
             >
               {item.text}
             </p>
           )
         })}
-        {pending && <p className="text-xs text-slate-400 dark:text-slate-500">FlyScout is typing…</p>}
+        {pending && <p className="text-xs text-muted-foreground">FlyScout is typing…</p>}
       </div>
 
       <form
         ref={formRef}
         onSubmit={handleSubmit}
-        className="mx-4 mb-4 flex items-center gap-2 rounded-2xl border border-slate-200 bg-white p-2 shadow-lg sm:mx-8 dark:border-slate-800 dark:bg-slate-900"
+        className="mx-4 mb-4 flex items-center gap-2 rounded-2xl border border-border bg-card p-2 shadow-lg sm:mx-8"
       >
         <input
           value={input}
@@ -199,14 +197,9 @@ export function ChatPanel({ onRouteUpdate }: { onRouteUpdate?: (route: RouteInfo
           onKeyDown={handleKeyDown}
           disabled={!connected}
           placeholder="Ask FlyScout anything"
-          className="flex-1 bg-transparent px-3 py-2 text-sm text-slate-900 outline-none placeholder:text-slate-400 dark:text-white dark:placeholder:text-slate-500"
+          className="flex-1 bg-transparent px-3 py-2 text-sm text-foreground outline-none placeholder:text-muted-foreground"
         />
-        <Button
-          type="submit"
-          size="icon"
-          disabled={!connected || !input.trim()}
-          className="rounded-xl bg-slate-900 text-white hover:bg-slate-800 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-200"
-        >
+        <Button type="submit" size="icon" disabled={!connected || !input.trim()} className="rounded-xl">
           <Send className="h-4 w-4" />
         </Button>
       </form>

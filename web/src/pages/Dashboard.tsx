@@ -20,11 +20,11 @@ export default function Dashboard() {
   }
 
   return (
-    <div className="flex h-svh bg-slate-50 dark:bg-slate-900">
+    <div className="flex h-svh bg-muted">
       {sidebarOpen && <Sidebar onNewChat={handleNewChat} />}
 
       <main className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+        <header className="flex items-center gap-3 border-b border-border px-4 py-3">
           <Button
             variant="ghost"
             size="icon"
@@ -34,16 +34,16 @@ export default function Dashboard() {
             <PanelLeft className="h-4 w-4" />
           </Button>
           {route ? (
-            <h1 className="flex items-baseline gap-2 text-sm font-semibold text-slate-900 dark:text-white">
+            <h1 className="flex items-baseline gap-2 text-sm font-semibold text-foreground">
               <span className="text-base">
-                {route.origin} <span className="text-slate-400 dark:text-slate-500">→</span> {route.destination}
+                {route.origin} <span className="text-muted-foreground">→</span> {route.destination}
               </span>
-              <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
+              <span className="text-xs font-normal text-muted-foreground">
                 {route.isRoundTrip ? "Round trip" : "One-way"} · {route.count} option{route.count === 1 ? "" : "s"}
               </span>
             </h1>
           ) : (
-            <h1 className="text-sm font-semibold text-slate-900 dark:text-white">Flight search</h1>
+            <h1 className="text-sm font-semibold text-foreground">Flight search</h1>
           )}
         </header>
 

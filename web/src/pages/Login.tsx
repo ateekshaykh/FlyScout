@@ -35,16 +35,16 @@ export default function Login() {
 
   return (
     <AuthLayout>
-      <h1 className="text-2xl font-bold text-slate-900">Welcome back</h1>
-      <p className="mt-2 text-sm text-slate-500">Sign in to keep searching for flights.</p>
+      <h1 className="text-2xl font-bold text-foreground">Welcome back</h1>
+      <p className="mt-2 text-sm text-muted-foreground">Sign in to keep searching for flights.</p>
 
       <form onSubmit={handleSubmit} className="mt-8 space-y-5">
         <div className="space-y-2">
-          <Label htmlFor="email" className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
+          <Label htmlFor="email" className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
             Email
           </Label>
           <div className="relative">
-            <Mail className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <Mail className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               id="email"
               type="email"
@@ -59,11 +59,11 @@ export default function Login() {
         </div>
 
         <div className="space-y-2">
-          <Label htmlFor="password" className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
+          <Label htmlFor="password" className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
             Password
           </Label>
           <div className="relative">
-            <Lock className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <Lock className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               id="password"
               type="password"
@@ -78,24 +78,20 @@ export default function Login() {
         </div>
 
         {error && (
-          <p role="alert" className="text-sm text-red-600">
+          <p role="alert" className="text-sm text-destructive">
             {error}
           </p>
         )}
 
-        <Button
-          type="submit"
-          disabled={submitting}
-          className="h-11 w-full rounded-xl bg-slate-900 text-base font-semibold text-white hover:bg-slate-800"
-        >
+        <Button type="submit" disabled={submitting} className="h-11 w-full rounded-xl text-base font-semibold">
           {submitting ? "Signing in…" : "Sign in"}
           {!submitting && <ArrowRight className="h-4 w-4" />}
         </Button>
       </form>
 
-      <p className="mt-6 text-center text-sm text-slate-500">
+      <p className="mt-6 text-center text-sm text-muted-foreground">
         Don't have an account?{" "}
-        <Link to="/register" className="font-semibold text-sky-600 hover:underline">
+        <Link to="/register" className="font-semibold text-primary hover:underline">
           Create one
         </Link>
       </p>

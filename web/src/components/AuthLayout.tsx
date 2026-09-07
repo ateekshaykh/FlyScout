@@ -16,7 +16,7 @@ export function AuthLayout({ children }: { children: ReactNode }) {
       }}
     >
       <BrandLogo withTagline />
-      <div className="w-full max-w-md rounded-3xl bg-white/90 p-8 shadow-xl ring-1 ring-slate-200 backdrop-blur-sm">
+      <div className="w-full max-w-md rounded-3xl bg-card/90 p-8 shadow-xl ring-1 ring-border backdrop-blur-sm">
         {children}
       </div>
     </div>
