@@ -81,6 +81,41 @@ export function deriveRoute(flights: FlightCardData[], outbound: FlightCardData 
   return { origin: first.departure_code, destination: first.arrival_code, count: flights.length, isRoundTrip: false }
 }
 
+/** Index of the cheapest flight in the list, for the "Cheapest" badge - null
+ * when nothing has a price to compare. A price tie goes to whichever of the
+ * tied flights is faster, so the badge lands on the better of the two rather
+ * than just whichever happened to be listed first. */
+export function findCheapestIndex(flights: FlightCardData[]): number | null {
+  let best: number | null = null
+  flights.forEach((f, i) => {
+    if (f.price == null) return
+    const current = best === null ? null : flights[best]!
+    if (current === null || f.price! < current.price!) {
+      best = i
+    } else if (f.price === current.price && f.duration_minutes != null) {
+      if (current.duration_minutes == null || f.duration_minutes < current.duration_minutes) best = i
+    }
+  })
+  return best
+}
+
+/** Index of the fastest flight in the list, for the "Fastest" badge - null
+ * when nothing has a duration to compare. A duration tie goes to whichever
+ * of the tied flights is cheaper, mirroring findCheapestIndex's tie-break. */
+export function findFastestIndex(flights: FlightCardData[]): number | null {
+  let best: number | null = null
+  flights.forEach((f, i) => {
+    if (f.duration_minutes == null) return
+    const current = best === null ? null : flights[best]!
+    if (current === null || f.duration_minutes! < current.duration_minutes!) {
+      best = i
+    } else if (f.duration_minutes === current.duration_minutes && f.price != null) {
+      if (current.price == null || f.price < current.price) best = i
+    }
+  })
+  return best
+}
+
 // Deterministic color per airline, matching "discrete colored dot" in the spec.
 const DOT_COLORS = ["bg-orange-500", "bg-red-500", "bg-purple-500", "bg-blue-500", "bg-emerald-500", "bg-amber-500"]
 

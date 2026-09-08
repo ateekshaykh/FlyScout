@@ -22,3 +22,31 @@ CREATE TABLE IF NOT EXISTS users (
 
 -- Case-insensitive uniqueness - "user@x.com" and "User@X.com" are the same account.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_lower ON users (lower(email));
+
+-- Chat history - persisted for display/resume only (sidebar list + reload).
+-- NEVER read back into the agent's own context - see chats.py's module
+-- docstring for why (stale flight data / expired booking tokens).
+CREATE TABLE IF NOT EXISTS chats (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title       TEXT NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Sidebar listing is always "this user's chats, most recently active first".
+CREATE INDEX IF NOT EXISTS idx_chats_user_updated ON chats (user_id, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS chat_messages (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    chat_id     UUID NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    -- Mirrors the frontend's ChatItem union (web/src/components/ChatPanel.tsx)
+    -- one-to-one, so a stored row needs no translation to become a ChatItem.
+    kind        TEXT NOT NULL CHECK (kind IN ('user', 'assistant', 'flights', 'notice')),
+    text        TEXT,     -- 'user' / 'assistant' / 'notice'
+    payload     JSONB,    -- 'flights': {"outbound": ..., "flights": [...]}
+    tone        TEXT,     -- 'notice' only: 'system' | 'error'
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_messages_chat_created ON chat_messages (chat_id, created_at);

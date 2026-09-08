@@ -25,9 +25,11 @@ from agent import build_agent
 from airport_lookup import airport_lookup
 from auth import get_user_from_websocket
 from auth_routes import router as auth_router
+from chats import chat_store, derive_title
+from chats_routes import router as chats_router
 from flight_search import SessionState, build_flight_cards, build_outbound_card
 from tracing import flush_tracing, setup_tracing
-from users import user_store
+from users import User, user_store
 
 load_dotenv()  # reads backend/.env (OPENAI_API_KEY=...) into the environment
 
@@ -41,11 +43,13 @@ setup_tracing()  # must run before any Agent/Runner is created (agent.build_agen
 async def lifespan(app: FastAPI):
     airport_lookup.load()
     await user_store.connect()
-    logger.info("Loaded airport_lookup index; connected to Postgres (user_store)")
+    await chat_store.connect()
+    logger.info("Loaded airport_lookup index; connected to Postgres (user_store, chat_store)")
     try:
         yield
     finally:
         await user_store.close()
+        await chat_store.close()
         flush_tracing()
 
 
@@ -66,6 +70,7 @@ app.add_middleware(
 )
 
 app.include_router(auth_router)
+app.include_router(chats_router)
 
 
 @app.get("/")
@@ -73,8 +78,24 @@ async def health() -> dict:
     return {"status": "ok", "service": "flyscout-api", "frontend": "see web/"}
 
 
-async def _run_chat_loop(websocket: WebSocket) -> None:
-    """Runs the chat message loop for one already-accepted WebSocket connection."""
+async def _safe_append_message(chat_id: str, kind: str, **kwargs) -> None:
+    """append_message, but a Postgres hiccup logs and moves on rather than
+    breaking the live chat loop - persistence is a nice-to-have for later
+    display, never a reason to fail the turn the user is actually waiting on."""
+    try:
+        await chat_store.append_message(chat_id, kind, **kwargs)
+    except Exception:
+        logger.exception("Failed to persist chat_messages row (chat_id=%s, kind=%s)", chat_id, kind)
+
+
+async def _run_chat_loop(websocket: WebSocket, user: User, chat_id: str | None) -> None:
+    """Runs the chat message loop for one already-accepted WebSocket connection.
+
+    `chat_id` is the resumed chat to append to, or None for a brand-new one
+    (created lazily, on the first message - see below). Either way, agent
+    memory below is ALWAYS fresh per connection - see chats.py's module
+    docstring for why persisted history is never fed back into it.
+    """
     agent = build_agent()
     # In-memory session (no db_path) - history lives only for this connection.
     session = SQLiteSession(str(uuid.uuid4()))
@@ -88,6 +109,18 @@ async def _run_chat_loop(websocket: WebSocket) -> None:
             if not user_text.strip():
                 continue
 
+            # First message of a brand-new chat - create its row now (not
+            # upfront on connect) so an opened-then-abandoned tab never
+            # leaves an empty chat behind. Tell the frontend the new id/
+            # title right away so it can update the URL/sidebar without a
+            # refetch.
+            if chat_id is None:
+                chat = await chat_store.create_chat(user.id, derive_title(user_text))
+                chat_id = chat.id
+                await websocket.send_json({"type": "chat_meta", "chat_id": chat.id, "title": chat.title})
+
+            await _safe_append_message(chat_id, "user", text=user_text)
+
             # search_flights REPLACES this dict (not mutates) each time it
             # runs - an identity change means this turn produced fresh
             # results worth sending as structured cards.
@@ -95,20 +128,25 @@ async def _run_chat_loop(websocket: WebSocket) -> None:
 
             result = Runner.run_streamed(agent, user_text, session=session, context=session_state)
 
+            assistant_text_parts: list[str] = []
             async for event in result.stream_events():
                 if event.type == "raw_response_event" and isinstance(
                     event.data, ResponseTextDeltaEvent
                 ):
+                    assistant_text_parts.append(event.data.delta)
                     await websocket.send_json({"type": "text", "text": event.data.delta})
 
+            assistant_text = "".join(assistant_text_parts)
+            if assistant_text:
+                await _safe_append_message(chat_id, "assistant", text=assistant_text)
+
             if session_state.itineraries is not itineraries_before and session_state.itineraries:
-                await websocket.send_json(
-                    {
-                        "type": "flights",
-                        "outbound": build_outbound_card(session_state),  # None for one-way
-                        "flights": build_flight_cards(session_state),
-                    }
-                )
+                flights_payload = {
+                    "outbound": build_outbound_card(session_state),  # None for one-way
+                    "flights": build_flight_cards(session_state),
+                }
+                await websocket.send_json({"type": "flights", **flights_payload})
+                await _safe_append_message(chat_id, "flights", payload=flights_payload)
 
             await websocket.send_json({"type": "done"})
     except WebSocketDisconnect:
@@ -116,16 +154,19 @@ async def _run_chat_loop(websocket: WebSocket) -> None:
     except Exception:
         logger.exception("Error in chat session")
         try:
-            await websocket.send_json(
-                {"type": "error", "text": "Something went wrong on the server."}
-            )
+            error_text = "Something went wrong on the server."
+            await websocket.send_json({"type": "error", "text": error_text})
+            if chat_id is not None:
+                await _safe_append_message(chat_id, "notice", text=error_text, tone="error")
         except Exception:
             pass
 
 
 @app.websocket("/api/ws/chat")
 async def chat_ws(websocket: WebSocket) -> None:
-    """Chat socket for the React dashboard - requires ?token=<JWT>."""
+    """Chat socket for the React dashboard - requires ?token=<JWT>, and
+    accepts an optional ?chat_id=<uuid> to resume/append to an existing
+    chat (must belong to this user) instead of starting a new one."""
     user = await get_user_from_websocket(websocket)
     if user is None:
         # Per ASGI spec, reject before accept() so the browser sees a clean
@@ -134,6 +175,13 @@ async def chat_ws(websocket: WebSocket) -> None:
         await websocket.close(code=4401)
         return
 
+    chat_id = websocket.query_params.get("chat_id") or None
+    if chat_id is not None and await chat_store.get_chat(chat_id, user.id) is None:
+        # Doesn't exist, or belongs to someone else - same non-distinguishing
+        # treatment as chat_store.get_chat itself.
+        await websocket.close(code=4404)
+        return
+
     await websocket.accept()
-    logger.info("Client connected (authenticated, user=%s)", user.email)
-    await _run_chat_loop(websocket)
+    logger.info("Client connected (authenticated, user=%s, chat_id=%s)", user.email, chat_id)
+    await _run_chat_loop(websocket, user, chat_id)

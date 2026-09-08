@@ -37,6 +37,35 @@ export async function updateProfileName(name: string): Promise<AuthResponse> {
   return data
 }
 
+export interface ChatSummary {
+  id: string
+  title: string
+  updated_at: string
+}
+
+// Shaped to match the backend's chat_messages rows (and ChatPanel's own
+// ChatItem union) directly - kind selects which of the other fields is set.
+export interface StoredChatMessage {
+  kind: "user" | "assistant" | "flights" | "notice"
+  text: string | null
+  payload: { outbound: unknown; flights: unknown } | null
+  tone: "system" | "error" | null
+}
+
+export async function listChats(): Promise<ChatSummary[]> {
+  const { data } = await api.get<ChatSummary[]>("/api/chats")
+  return data
+}
+
+export async function getChatMessages(chatId: string): Promise<StoredChatMessage[]> {
+  const { data } = await api.get<StoredChatMessage[]>(`/api/chats/${chatId}/messages`)
+  return data
+}
+
+export async function deleteChat(chatId: string): Promise<void> {
+  await api.delete(`/api/chats/${chatId}`)
+}
+
 /** Extracts a human-readable message from a failed axios request to our API. */
 export function apiErrorMessage(err: unknown, fallback: string): string {
   if (axios.isAxiosError(err)) {

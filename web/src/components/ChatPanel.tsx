@@ -2,13 +2,13 @@ import { useEffect, useRef, useState } from "react"
 import type { FormEvent, KeyboardEvent } from "react"
 import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
-import { Send } from "lucide-react"
+import { IndianRupee, Plane, Repeat, Send, TrendingDown } from "lucide-react"
 
 import { FlightCard } from "@/components/FlightCard"
 import { Button } from "@/components/ui/button"
-import { API_BASE_URL } from "@/lib/api"
+import { API_BASE_URL, getChatMessages, type StoredChatMessage } from "@/lib/api"
 import { useAuth } from "@/lib/auth"
-import { deriveRoute, type FlightCardData, type RouteInfo } from "@/lib/flights"
+import { deriveRoute, findCheapestIndex, findFastestIndex, type FlightCardData, type RouteInfo } from "@/lib/flights"
 
 type ChatItem =
   | { kind: "user"; id: string; text: string }
@@ -16,28 +16,114 @@ type ChatItem =
   | { kind: "flights"; id: string; outbound: FlightCardData | null; flights: FlightCardData[] }
   | { kind: "notice"; id: string; text: string; tone: "system" | "error" }
 
-function wsUrl(token: string): string {
+// chatId is read at connect-time (including on the auto-reconnect below), not
+// baked in once - so a dropped connection reconnects into the SAME chat
+// rather than silently starting a second one (see chatIdRef in ChatPanel).
+function wsUrl(token: string, chatId: string | null): string {
   const url = new URL(API_BASE_URL)
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
   url.pathname = "/api/ws/chat"
-  url.search = `?token=${encodeURIComponent(token)}`
+  const params = new URLSearchParams({ token })
+  if (chatId) params.set("chat_id", chatId)
+  url.search = `?${params.toString()}`
   return url.toString()
 }
 
 let nextId = 0
 const uid = () => `${Date.now()}-${nextId++}`
 
-export function ChatPanel({ onRouteUpdate }: { onRouteUpdate?: (route: RouteInfo | null) => void }) {
-  const { token } = useAuth()
+/** A persisted chat_messages row -> the same ChatItem shape live messages
+ * already use, so hydrated history and a live turn render identically. */
+function storedMessageToChatItem(row: StoredChatMessage): ChatItem {
+  switch (row.kind) {
+    case "user":
+      return { kind: "user", id: uid(), text: row.text ?? "" }
+    case "assistant":
+      return { kind: "assistant", id: uid(), text: row.text ?? "" }
+    case "flights": {
+      const payload = row.payload as { outbound: FlightCardData | null; flights: FlightCardData[] } | null
+      return { kind: "flights", id: uid(), outbound: payload?.outbound ?? null, flights: payload?.flights ?? [] }
+    }
+    case "notice":
+      return { kind: "notice", id: uid(), text: row.text ?? "", tone: row.tone === "error" ? "error" : "system" }
+  }
+}
+
+// Shown as clickable chips in the empty state - varied enough to show off
+// what the assistant actually handles (a plain search, a round trip with
+// passengers/cabin class, a budget constraint), not just the one query the
+// old placeholder text quoted. Each gets its own icon so four otherwise-
+// identical text pills are actually scannable at a glance.
+const PROMPT_SUGGESTIONS = [
+  { icon: Plane, text: "Find one-way flights BOM to DEL tomorrow" },
+  { icon: Repeat, text: "Round trip NYC to London next month, 2 passengers, business class" },
+  { icon: TrendingDown, text: "Cheapest flights from Delhi to Bangkok next week" },
+  { icon: IndianRupee, text: "Flights from San Francisco to Tokyo under ₹80,000" },
+]
+
+interface ChatPanelProps {
+  /** The chat to resume/append to, or null to start a brand-new one (the
+   * backend creates its row lazily, on the first message - see onChatMeta). */
+  chatId: string | null
+  onRouteUpdate?: (route: RouteInfo | null) => void
+  /** Fired once a chat_id is known - either echoed back for chatId, or
+   * assigned by the backend the moment a brand-new chat gets its first
+   * message. Lets the page keep the URL/sidebar in sync without a refetch. */
+  onChatMeta?: (chat: { id: string; title: string }) => void
+}
+
+export function ChatPanel({ chatId, onRouteUpdate, onChatMeta }: ChatPanelProps) {
+  const { token, user } = useAuth()
+  const firstName = user?.name.trim().split(/\s+/)[0]
   const [items, setItems] = useState<ChatItem[]>([])
   const [connected, setConnected] = useState(false)
   const [pending, setPending] = useState(false)
   const [input, setInput] = useState("")
+  // Only relevant when resuming (chatId set on mount) - false to hold off
+  // showing the empty-state prompt chips until we know whether there's
+  // actually history to show instead.
+  const [historyLoaded, setHistoryLoaded] = useState(!chatId)
 
   const wsRef = useRef<WebSocket | null>(null)
   const currentAssistantId = useRef<string | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const formRef = useRef<HTMLFormElement | null>(null)
+  // Starts as the chatId prop; updated in place once the backend assigns
+  // one for a brand-new chat. A ref (not state) because it must be readable
+  // synchronously from connect() below, including on auto-reconnect,
+  // without retriggering the connection effect itself.
+  const chatIdRef = useRef<string | null>(chatId)
+
+  // Hydrate a resumed chat's transcript once, before/while the socket
+  // connects. chatId is fixed for this component's lifetime - Dashboard
+  // remounts <ChatPanel> (via a key change) whenever the user switches
+  // chats, rather than changing this prop in place.
+  useEffect(() => {
+    if (!chatId) return
+    let cancelled = false
+    getChatMessages(chatId)
+      .then((rows) => {
+        if (cancelled) return
+        const mapped = rows.map(storedMessageToChatItem)
+        setItems(mapped)
+        const lastFlights = [...mapped].reverse().find((item) => item.kind === "flights")
+        if (lastFlights?.kind === "flights") onRouteUpdate?.(deriveRoute(lastFlights.flights, lastFlights.outbound))
+      })
+      .catch(() => {
+        if (cancelled) return
+        setItems((prev) => [
+          ...prev,
+          { kind: "notice", id: uid(), text: "Couldn't load this chat's history.", tone: "error" },
+        ])
+      })
+      .finally(() => {
+        if (!cancelled) setHistoryLoaded(true)
+      })
+    return () => {
+      cancelled = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- chatId is fixed per mount; see comment above
+  }, [])
 
   useEffect(() => {
     if (!token) return
@@ -45,7 +131,7 @@ export function ChatPanel({ onRouteUpdate }: { onRouteUpdate?: (route: RouteInfo
     let socket: WebSocket
 
     function connect() {
-      socket = new WebSocket(wsUrl(token!))
+      socket = new WebSocket(wsUrl(token!, chatIdRef.current))
       wsRef.current = socket
 
       socket.onopen = () => setConnected(true)
@@ -61,6 +147,7 @@ export function ChatPanel({ onRouteUpdate }: { onRouteUpdate?: (route: RouteInfo
         const data = JSON.parse(event.data) as
           | { type: "text"; text: string }
           | { type: "flights"; outbound: FlightCardData | null; flights: FlightCardData[] }
+          | { type: "chat_meta"; chat_id: string; title: string }
           | { type: "done" }
           | { type: "error"; text: string }
 
@@ -85,6 +172,9 @@ export function ChatPanel({ onRouteUpdate }: { onRouteUpdate?: (route: RouteInfo
         } else if (data.type === "flights") {
           setItems((prev) => [...prev, { kind: "flights", id: uid(), outbound: data.outbound, flights: data.flights }])
           onRouteUpdate?.(deriveRoute(data.flights, data.outbound))
+        } else if (data.type === "chat_meta") {
+          chatIdRef.current = data.chat_id
+          onChatMeta?.({ id: data.chat_id, title: data.title })
         } else if (data.type === "done") {
           currentAssistantId.current = null
           setPending(false)
@@ -106,15 +196,23 @@ export function ChatPanel({ onRouteUpdate }: { onRouteUpdate?: (route: RouteInfo
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" })
   }, [items])
 
-  function handleSubmit(e: FormEvent) {
-    e.preventDefault()
-    const text = input.trim()
-    if (!text || wsRef.current?.readyState !== WebSocket.OPEN) return
-    setItems((prev) => [...prev, { kind: "user", id: uid(), text }])
+  // Pulled out from handleSubmit so a prompt-chip click can send its own
+  // text directly, rather than going through setInput() first (which
+  // wouldn't be visible to a same-tick send call - React state updates
+  // aren't synchronous).
+  function sendMessage(text: string) {
+    const trimmed = text.trim()
+    if (!trimmed || wsRef.current?.readyState !== WebSocket.OPEN) return
+    setItems((prev) => [...prev, { kind: "user", id: uid(), text: trimmed }])
     currentAssistantId.current = null
     setPending(true)
-    wsRef.current.send(text)
+    wsRef.current.send(trimmed)
     setInput("")
+  }
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault()
+    sendMessage(input)
   }
 
   // Belt-and-braces: explicitly submit on Enter rather than relying on the
@@ -133,16 +231,40 @@ export function ChatPanel({ onRouteUpdate }: { onRouteUpdate?: (route: RouteInfo
   return (
     <div className="flex h-full flex-col">
       <div ref={scrollRef} className="flex-1 space-y-4 overflow-y-auto px-4 py-6 sm:px-8">
-        {items.length === 0 && (
-          <p className="text-sm text-muted-foreground">
-            Ask FlyScout anything, e.g. "find one-way flights BOM to DEL tomorrow".
-          </p>
+        {historyLoaded && items.length === 0 && (
+          <div className="flex h-full flex-col items-center justify-center gap-6 text-center">
+            <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-[var(--brand-from)] to-[var(--brand-to)]">
+              <Plane className="h-8 w-8 -rotate-45 text-white" strokeWidth={2} />
+            </div>
+
+            <div>
+              <h2 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
+                {firstName ? `Where are we flying, ${firstName}?` : "Where are we flying?"}
+              </h2>
+              <p className="mt-2 text-sm text-muted-foreground">Ask naturally, or start with an example:</p>
+            </div>
+
+            <div className="flex flex-wrap justify-center gap-2 px-4">
+              {PROMPT_SUGGESTIONS.map(({ icon: Icon, text }) => (
+                <button
+                  key={text}
+                  type="button"
+                  onClick={() => sendMessage(text)}
+                  disabled={!connected}
+                  className="flex items-center gap-2 rounded-full border border-border bg-card px-4 py-2 text-sm text-foreground outline-none transition hover:border-primary/50 hover:bg-muted focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50"
+                >
+                  <Icon className="h-3.5 w-3.5 text-primary" />
+                  {text}
+                </button>
+              ))}
+            </div>
+          </div>
         )}
         {items.map((item) => {
           if (item.kind === "user") {
             return (
               <div key={item.id} className="flex justify-end">
-                <div className="max-w-[80%] rounded-2xl rounded-br-sm bg-primary px-4 py-2 text-sm text-primary-foreground">
+                <div className="max-w-[80%] rounded-2xl rounded-br-sm bg-gradient-to-br from-[var(--brand-from)] to-[var(--brand-to)] px-4 py-2 text-sm text-white">
                   {item.text}
                 </div>
               </div>
@@ -165,11 +287,13 @@ export function ChatPanel({ onRouteUpdate }: { onRouteUpdate?: (route: RouteInfo
             )
           }
           if (item.kind === "flights") {
+            const cheapestIndex = findCheapestIndex(item.flights)
+            const fastestIndex = findFastestIndex(item.flights)
             return (
               <div key={item.id} className="space-y-3">
                 {item.outbound && <FlightCard flight={item.outbound} variant="outbound-summary" />}
-                {item.flights.map((f) => (
-                  <FlightCard key={f.index} flight={f} />
+                {item.flights.map((f, i) => (
+                  <FlightCard key={f.index} flight={f} isCheapest={i === cheapestIndex} isFastest={i === fastestIndex} />
                 ))}
               </div>
             )
@@ -183,14 +307,31 @@ export function ChatPanel({ onRouteUpdate }: { onRouteUpdate?: (route: RouteInfo
             </p>
           )
         })}
-        {pending && <p className="text-xs text-muted-foreground">FlyScout is typing…</p>}
+        {/* Only while nothing's visibly arrived yet - once real text starts
+            streaming in above, the growing bubble itself is the feedback.
+            Covers the whole wait uniformly (including a silent
+            search_flights call, which produces no text deltas of its own
+            until the model's post-search reply) since the frontend has no
+            way to distinguish "thinking" from "waiting on a tool call". */}
+        {pending && !currentAssistantId.current && (
+          <div className="flex justify-start">
+            <div className="flex items-center gap-1 rounded-2xl rounded-bl-sm border border-border bg-card px-4 py-3">
+              <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground [animation-delay:-0.3s]" />
+              <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground [animation-delay:-0.15s]" />
+              <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground" />
+            </div>
+          </div>
+        )}
       </div>
 
       <form
         ref={formRef}
         onSubmit={handleSubmit}
-        className="mx-4 mb-4 flex items-center gap-2 rounded-2xl border border-border bg-card p-2 shadow-lg sm:mx-8"
+        className="mx-4 mb-4 flex items-center gap-2 rounded-2xl border border-border bg-card p-2 shadow-lg transition-all has-[:focus-visible]:border-ring has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring/50 sm:mx-8"
       >
+        {/* outline-none here since the ring above (has-[:focus-visible] on
+            the form) is the visible focus indicator - the plain input has
+            no border of its own to show a ring against. */}
         <input
           value={input}
           onChange={(e) => setInput(e.target.value)}
