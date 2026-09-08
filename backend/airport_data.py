@@ -10,6 +10,7 @@ numeric handling can't drift between the two.
 from __future__ import annotations
 
 import csv
+import hashlib
 from pathlib import Path
 
 CSV_PATH = Path(__file__).resolve().parent / "data" / "airports.csv"
@@ -62,3 +63,26 @@ def load_airport_rows(csv_path: Path | None = None) -> list[dict]:
                 row[key] = raw
         rows.append(row)
     return rows
+
+
+def names_fingerprint(rows: list[dict]) -> str:
+    """SHA-256 over the exact set of distinct city/airport names that
+    scripts/build_airport_index.py embeds into data/airport_index.npz.
+
+    The embeddings index only ever goes stale relative to the CSV in one
+    way: a city or airport NAME was added, removed, or renamed (every other
+    field - IATA codes, country names, coordinates - is read straight off
+    the live CSV on every load(), never cached). Fingerprinting exactly the
+    inputs to the embedding step - not the whole CSV - means an unrelated
+    edit (fixing a country name's spelling, say) doesn't trigger a false
+    "rebuild the index" alarm. Sorted, so unrelated row reordering doesn't
+    change the fingerprint either.
+    """
+    city_names = sorted({r["city_name"] for r in rows if r["city_name"]})
+    airport_names = sorted({r["airport_name"] for r in rows if r["airport_name"]})
+    # \x1f/\x1e (ASCII unit/record separators) as join characters - a plain
+    # "\n".join could theoretically collide two different name lists (e.g. a
+    # name itself containing "\n" absorbing an adjacent list boundary);
+    # these control characters never legitimately appear in a place name.
+    payload = "\x1f".join(city_names) + "\x1e" + "\x1f".join(airport_names)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()

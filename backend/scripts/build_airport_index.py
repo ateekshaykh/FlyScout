@@ -28,7 +28,7 @@ from dotenv import load_dotenv
 from openai import AsyncOpenAI
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from airport_data import load_airport_rows  # noqa: E402
+from airport_data import load_airport_rows, names_fingerprint  # noqa: E402
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
@@ -66,6 +66,11 @@ async def main() -> None:
     np.savez(
         OUT_PATH,
         model=np.array(EMBEDDING_MODEL),
+        # Lets airport_lookup.py detect at startup when data/airports.csv has
+        # drifted (a name added/removed/renamed) since this index was built,
+        # instead of silently serving stale semantic-search results forever -
+        # see airport_data.names_fingerprint's docstring.
+        source_fingerprint=np.array(names_fingerprint(rows)),
         city_names=np.array(city_names),
         city_vectors=city_vectors,
         airport_names=np.array(airport_names),

@@ -4,6 +4,15 @@ data/airports.csv plus a precomputed semantic-search index
 (data/airport_index.npz, built by scripts/build_airport_index.py) - no
 database involved.
 
+The CSV itself is always read fresh at load() time, so exact-match lookups
+(IATA codes, city/airport names) can never go stale. Only the SEMANTIC tier
+can - its embeddings are precomputed offline - so load() fingerprints the
+CSV's current city/airport names and compares it against the fingerprint
+the index was built with, raising a clear error (telling you to re-run
+scripts/build_airport_index.py) rather than silently serving semantic
+matches for a name list that no longer matches the CSV. See
+airport_data.names_fingerprint.
+
 Design:
 - Everything resolve() needs lives in process memory once load() has run:
   the full CSV (a few thousand rows - trivial to hold in memory) for exact
@@ -46,6 +55,7 @@ Design:
 from __future__ import annotations
 
 import dataclasses
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -55,9 +65,11 @@ from agents import function_tool
 from dotenv import load_dotenv
 from openai import AsyncOpenAI
 
-from airport_data import load_airport_rows
+from airport_data import load_airport_rows, names_fingerprint
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
+
+logger = logging.getLogger("flyscout")
 
 INDEX_PATH = Path(__file__).resolve().parent / "data" / "airport_index.npz"
 EMBEDDING_MODEL = "text-embedding-3-small"  # must match scripts/build_airport_index.py
@@ -115,7 +127,8 @@ class AirportLookup:
     def load(self, index_path: Path | None = None) -> None:
         """Loads the CSV and the semantic-search index into memory. Call
         once at startup, before the first resolve()."""
-        for row in load_airport_rows():
+        rows = load_airport_rows()
+        for row in rows:
             iata = (row["iata"] or "").upper()
             if iata:
                 self._by_iata[iata] = row
@@ -144,6 +157,31 @@ class AirportLookup:
                 f"{INDEX_PATH} was built with embedding model {indexed_model!r}, but this "
                 f"code expects {EMBEDDING_MODEL!r}. Re-run scripts/build_airport_index.py."
             )
+
+        # Catches the drift README.md used to just warn developers to
+        # remember to avoid by hand: a city/airport name added, removed, or
+        # renamed in the CSV since this index was last built. Old indexes
+        # (built before this check existed) have no source_fingerprint at
+        # all - warn instead of failing outright, so upgrading doesn't break
+        # an existing deployment's next restart.
+        if "source_fingerprint" in data:
+            current_fingerprint = names_fingerprint(rows)
+            indexed_fingerprint = str(data["source_fingerprint"])
+            if indexed_fingerprint != current_fingerprint:
+                raise RuntimeError(
+                    f"{INDEX_PATH} is out of date - a city or airport name in data/airports.csv "
+                    "was added, removed, or renamed since this index was built, so semantic "
+                    "search would silently miss it. Re-run scripts/build_airport_index.py to "
+                    f"rebuild it (safe to re-run any time - it just overwrites {INDEX_PATH.name})."
+                )
+        else:
+            logger.warning(
+                "%s has no source_fingerprint (built before staleness checking was added) - "
+                "can't verify it still matches data/airports.csv. Re-run "
+                "scripts/build_airport_index.py once to get that safety check going forward.",
+                INDEX_PATH,
+            )
+
         self._city_names = data["city_names"]
         self._city_index = self._build_index(data["city_vectors"])
         self._airport_names = data["airport_names"]
