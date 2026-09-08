@@ -4,6 +4,7 @@ import { ArrowRight, MessageCircle, ShieldCheck, Sparkles, TrendingDown } from "
 import { BrandLogo } from "@/components/BrandLogo"
 import { ThemeToggle } from "@/components/ThemeToggle"
 import { buttonVariants } from "@/components/ui/button"
+import { useDocumentTitle } from "@/lib/useDocumentTitle"
 import { cn } from "@/lib/utils"
 
 const FEATURES = [
@@ -25,6 +26,8 @@ const FEATURES = [
 ]
 
 export default function Landing() {
+  useDocumentTitle("FlyScout - Find, compare, fly cheaper")
+
   return (
     <div className="flex flex-col bg-background">
       <ThemeToggle className="fixed top-4 right-4 z-50" />
@@ -62,8 +65,8 @@ export default function Landing() {
           <div className="mt-8 grid gap-10 sm:grid-cols-3 sm:gap-8">
             {FEATURES.map((feature) => (
               <div key={feature.title} className="flex flex-col items-center text-center sm:items-start sm:text-left">
-                <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary/10 text-primary">
-                  <feature.icon className="h-5 w-5" />
+                <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-[var(--brand-from)] to-[var(--brand-to)]">
+                  <feature.icon className="h-5 w-5 text-white" />
                 </div>
                 <h3 className="mt-4 text-base font-semibold text-foreground">{feature.title}</h3>
                 <p className="mt-1.5 text-sm text-muted-foreground">{feature.description}</p>
@@ -94,7 +97,7 @@ export default function Landing() {
 
           <div className="space-y-4 p-6">
             <div className="flex justify-end">
-              <div className="max-w-[80%] rounded-2xl rounded-br-sm bg-primary px-4 py-2 text-left text-sm text-primary-foreground">
+              <div className="max-w-[80%] rounded-2xl rounded-br-sm bg-gradient-to-br from-[var(--brand-from)] to-[var(--brand-to)] px-4 py-2 text-left text-sm text-white">
                 Find one-way flights BOM to DEL tomorrow
               </div>
             </div>
@@ -132,7 +135,7 @@ export default function Landing() {
                 {/* Matches FlightCard.tsx's real CTA styling exactly - a
                     static label here, not a real link, since this is a
                     fixed-data illustration, not a live search result. */}
-                <span className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">
+                <span className="rounded-lg bg-gradient-to-br from-[var(--brand-from)] to-[var(--brand-to)] px-4 py-2 text-sm font-medium text-white">
                   Select
                 </span>
               </div>

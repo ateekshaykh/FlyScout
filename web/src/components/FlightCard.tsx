@@ -1,5 +1,7 @@
 import { useState } from "react"
+import { TrendingDown, Zap } from "lucide-react"
 
+import { Badge } from "@/components/ui/badge"
 import { Button, buttonVariants } from "@/components/ui/button"
 import {
   airlineDotColor,
@@ -39,12 +41,18 @@ interface FlightCardProps {
    * for context only, not independently priced or bookable (the paired
    * return card's price already covers the full round trip). */
   variant?: "bookable" | "outbound-summary"
+  /** Badges - is this the cheapest / fastest option among the results it was
+   * returned alongside? Uses the same icons as the matching prompt chips. */
+  isCheapest?: boolean
+  isFastest?: boolean
 }
 
-export function FlightCard({ flight, variant = "bookable" }: FlightCardProps) {
+export function FlightCard({ flight, variant = "bookable", isCheapest = false, isFastest = false }: FlightCardProps) {
   const isSummary = variant === "outbound-summary"
   const hasLink = Boolean(flight.booking_url)
-  const ctaClassName = "rounded-lg bg-primary px-4 py-2 text-primary-foreground hover:bg-primary/90"
+  // No color classes here - the default Button/buttonVariants() variant
+  // already carries the gradient CTA styling; this just sets shape/spacing.
+  const ctaClassName = "rounded-lg px-4 py-2"
 
   const departureDate = datePart(flight.departure_time)
   const arrivalDate = datePart(flight.arrival_time)
@@ -54,85 +62,109 @@ export function FlightCard({ flight, variant = "bookable" }: FlightCardProps) {
 
   return (
     <div
-      className={`flex flex-col gap-4 rounded-2xl border p-5 shadow-sm transition sm:flex-row sm:items-center sm:justify-between ${
+      className={`flex flex-col gap-3 rounded-2xl border p-5 shadow-sm transition ${
         isSummary ? "border-dashed border-border bg-muted" : "border-border bg-card hover:shadow-md dark:hover:shadow-none"
       }`}
     >
-      {/* Airline identity */}
-      <div className="flex items-center gap-2 sm:w-40 sm:shrink-0">
-        <AirlineBadge airline={flight.airline} logoUrl={flight.airline_logo} />
-        <div>
-          {isSummary && (
-            <div className="mb-0.5 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
-              Outbound
-            </div>
+      {(isCheapest || isFastest) && (
+        <div className="flex flex-wrap items-center gap-2">
+          {isCheapest && (
+            <Badge
+              variant="outline"
+              className="gap-1 border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+            >
+              <TrendingDown className="h-3 w-3" />
+              Cheapest
+            </Badge>
           )}
-          <div className="text-sm font-semibold text-foreground">{flight.airline ?? "Unknown airline"}</div>
-          {flight.flight_number && <div className="text-xs text-muted-foreground">{flight.flight_number}</div>}
-          {departureDate && (
-            <div className="text-xs text-muted-foreground">
-              {spansMultipleDays ? (
-                <>
-                  <div>{formatDateWithDay(departureDate)}</div>
-                  <div>→ {formatDateWithDay(arrivalDate)}</div>
-                </>
-              ) : (
-                formatDateWithDay(departureDate)
-              )}
-            </div>
+          {isFastest && (
+            <Badge
+              variant="outline"
+              className="gap-1 border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400"
+            >
+              <Zap className="h-3 w-3" />
+              Fastest
+            </Badge>
           )}
         </div>
-      </div>
-
-      {/* Departure / arrival block */}
-      <div className="flex flex-1 items-center justify-center gap-4 sm:gap-8">
-        <div className="text-center">
-          <div className="text-lg font-bold tabular-nums text-foreground">{formatTime(flight.departure_time)}</div>
-          <div className="text-xs font-medium text-muted-foreground">{flight.departure_code ?? "—"}</div>
-        </div>
-
-        <div className="flex flex-col items-center gap-1 text-muted-foreground">
-          <div className="text-xs">{formatDuration(flight.duration_minutes)}</div>
-          <div className="bg-border h-px w-16 sm:w-24" />
-          <div className="text-xs">{stopsLabel(flight.stops)}</div>
-        </div>
-
-        <div className="text-center">
-          <div className="text-lg font-bold tabular-nums text-foreground">{formatTime(flight.arrival_time)}</div>
-          <div className="text-xs font-medium text-muted-foreground">{flight.arrival_code ?? "—"}</div>
-        </div>
-      </div>
-
-      {/* Pricing + CTA - the outbound summary isn't independently priced or
-          bookable, so it gets a plain note here instead. */}
-      <div className="flex items-center justify-between gap-4 sm:w-40 sm:flex-col sm:items-end sm:justify-center sm:gap-1">
-        {isSummary ? (
-          <div className="text-xs text-muted-foreground italic">Priced with return below</div>
-        ) : (
-          <>
-            <div className="text-right">
-              <div className="text-lg font-bold tabular-nums text-foreground">
-                {formatPrice(flight.price, flight.currency)}
+      )}
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        {/* Airline identity */}
+        <div className="flex items-center gap-2 sm:w-40 sm:shrink-0">
+          <AirlineBadge airline={flight.airline} logoUrl={flight.airline_logo} />
+          <div>
+            {isSummary && (
+              <div className="mb-0.5 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
+                Outbound
               </div>
-              <div className="text-xs text-muted-foreground">per person</div>
-              <div className="text-[10px] text-muted-foreground">Confirm on airline site</div>
-            </div>
-            {hasLink ? (
-              <a
-                href={flight.booking_url!}
-                target="_blank"
-                rel="noopener noreferrer"
-                className={cn(buttonVariants({ className: ctaClassName }))}
-              >
-                Select
-              </a>
-            ) : (
-              <Button disabled className={ctaClassName}>
-                Unavailable
-              </Button>
             )}
-          </>
-        )}
+            <div className="text-sm font-semibold text-foreground">{flight.airline ?? "Unknown airline"}</div>
+            {flight.flight_number && <div className="text-xs text-muted-foreground">{flight.flight_number}</div>}
+            {departureDate && (
+              <div className="text-xs text-muted-foreground">
+                {spansMultipleDays ? (
+                  <>
+                    <div>{formatDateWithDay(departureDate)}</div>
+                    <div>→ {formatDateWithDay(arrivalDate)}</div>
+                  </>
+                ) : (
+                  formatDateWithDay(departureDate)
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Departure / arrival block */}
+        <div className="flex flex-1 items-center justify-center gap-4 sm:gap-8">
+          <div className="text-center">
+            <div className="text-lg font-bold tabular-nums text-foreground">{formatTime(flight.departure_time)}</div>
+            <div className="text-xs font-medium text-muted-foreground">{flight.departure_code ?? "—"}</div>
+          </div>
+
+          <div className="flex flex-col items-center gap-1 text-muted-foreground">
+            <div className="text-xs">{formatDuration(flight.duration_minutes)}</div>
+            <div className="bg-border h-px w-16 sm:w-24" />
+            <div className="text-xs">{stopsLabel(flight.stops)}</div>
+          </div>
+
+          <div className="text-center">
+            <div className="text-lg font-bold tabular-nums text-foreground">{formatTime(flight.arrival_time)}</div>
+            <div className="text-xs font-medium text-muted-foreground">{flight.arrival_code ?? "—"}</div>
+          </div>
+        </div>
+
+        {/* Pricing + CTA - the outbound summary isn't independently priced or
+            bookable, so it gets a plain note here instead. */}
+        <div className="flex items-center justify-between gap-4 sm:w-40 sm:flex-col sm:items-end sm:justify-center sm:gap-1">
+          {isSummary ? (
+            <div className="text-xs text-muted-foreground italic">Priced with return below</div>
+          ) : (
+            <>
+              <div className="text-right">
+                <div className="text-lg font-bold tabular-nums text-foreground">
+                  {formatPrice(flight.price, flight.currency)}
+                </div>
+                <div className="text-xs text-muted-foreground">per person</div>
+                <div className="text-[10px] text-muted-foreground">Confirm on airline site</div>
+              </div>
+              {hasLink ? (
+                <a
+                  href={flight.booking_url!}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={cn(buttonVariants({ className: ctaClassName }))}
+                >
+                  Select
+                </a>
+              ) : (
+                <Button disabled className={ctaClassName}>
+                  Unavailable
+                </Button>
+              )}
+            </>
+          )}
+        </div>
       </div>
     </div>
   )

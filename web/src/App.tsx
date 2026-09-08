@@ -1,14 +1,30 @@
-import { useEffect } from "react"
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom"
+import { lazy, Suspense, useEffect } from "react"
+import { BrowserRouter, Route, Routes } from "react-router-dom"
+import { Loader2 } from "lucide-react"
 
 import { ProtectedRoute } from "@/components/ProtectedRoute"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { AuthProvider } from "@/lib/auth"
 import { applyTheme, getStoredTheme } from "@/lib/theme"
-import Dashboard from "@/pages/Dashboard"
+import { ToastProvider } from "@/lib/toast"
 import Landing from "@/pages/Landing"
 import Login from "@/pages/Login"
+import NotFound from "@/pages/NotFound"
 import Register from "@/pages/Register"
+
+// Lazy - this pulls in react-markdown/remark-gfm (the biggest chunk of the
+// whole app, per the build's own size warning) purely for rendering the
+// assistant's replies, which an anonymous visitor never needs just to see
+// the landing page or sign up.
+const Dashboard = lazy(() => import("@/pages/Dashboard"))
+
+function PageLoadingFallback() {
+  return (
+    <div className="flex min-h-svh items-center justify-center bg-background">
+      <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+    </div>
+  )
+}
 
 export default function App() {
   // Applied once, here, rather than only inside Sidebar.tsx (dashboard-only)
@@ -21,24 +37,42 @@ export default function App() {
 
   return (
     <AuthProvider>
-      <TooltipProvider>
-        <BrowserRouter>
-          <Routes>
-            <Route path="/" element={<Landing />} />
-            <Route path="/login" element={<Login />} />
-            <Route path="/register" element={<Register />} />
-            <Route
-              path="/dashboard"
-              element={
-                <ProtectedRoute>
-                  <Dashboard />
-                </ProtectedRoute>
-              }
-            />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-        </BrowserRouter>
-      </TooltipProvider>
+      <ToastProvider>
+        <TooltipProvider>
+          <BrowserRouter>
+            <Routes>
+              <Route path="/" element={<Landing />} />
+              <Route path="/login" element={<Login />} />
+              <Route path="/register" element={<Register />} />
+              {/* :chatId is optional in effect - both routes render the same
+                  Dashboard, which reads useParams().chatId (undefined on
+                  the bare path) to know whether it's showing a specific
+                  past chat or a blank "new chat" state. */}
+              <Route
+                path="/dashboard"
+                element={
+                  <ProtectedRoute>
+                    <Suspense fallback={<PageLoadingFallback />}>
+                      <Dashboard />
+                    </Suspense>
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/dashboard/:chatId"
+                element={
+                  <ProtectedRoute>
+                    <Suspense fallback={<PageLoadingFallback />}>
+                      <Dashboard />
+                    </Suspense>
+                  </ProtectedRoute>
+                }
+              />
+              <Route path="*" element={<NotFound />} />
+            </Routes>
+          </BrowserRouter>
+        </TooltipProvider>
+      </ToastProvider>
     </AuthProvider>
   )
 }
