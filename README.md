@@ -15,14 +15,27 @@ click through to book on the airline's own site. Built on the
 - **Chat**: each browser tab opens one `Agent` (OpenAI Agents SDK) + an
   in-memory `SQLiteSession` over a WebSocket (`/api/ws/chat?token=<JWT>`),
   so conversation context is kept turn to turn for that tab.
+- **Chat history** ([backend/chats.py](backend/chats.py), [backend/chats_routes.py](backend/chats_routes.py)):
+  transcripts (text + flight-card results) are persisted to Postgres per
+  chat, so the sidebar can list past chats and a page reload (the active
+  chat lives in the URL, `/dashboard/<chat-id>`) restores one. This is
+  **display-only** - it's never read back into the agent's own context.
+  Flight prices, availability, and Google's booking tokens are all live and
+  go stale within minutes, so a fresh `SQLiteSession` + tool-call state is
+  built for every WebSocket connection regardless of which chat it's
+  attached to; reopening an old chat shows you what happened, but a new
+  message there always triggers a real re-search rather than answering
+  from (possibly stale) memory.
 - **Tools available to the agent**:
   - `lookup_airport_code` ([backend/airport_lookup.py](backend/airport_lookup.py)) — resolves free text
     ("New York", "JFK", "san fran") to a real IATA code from an in-memory
     index built off `data/airports.csv`: exact match first, then a semantic
     (OpenAI-embeddings) fallback for typos/partial/colloquial names ("tokio"
     → Tokyo, "san fran" → San Francisco). No database involved - the
-    embeddings index is a local file built once by
-    `scripts/build_airport_index.py`. Ambiguous names (e.g. "Santiago") come
+    embeddings index is a local file built by `scripts/build_airport_index.py`.
+    Startup fingerprints the CSV against the index and refuses to boot (with
+    an explicit message) if they've drifted apart, rather than silently
+    serving stale semantic matches. Ambiguous names (e.g. "Santiago") come
     back as multiple candidates for the model to ask about, rather than
     guessing.
   - `search_flights` / `get_booking_link` ([backend/flight_search.py](backend/flight_search.py)) — real
@@ -173,14 +186,19 @@ backend/
   auth.py            JWT issue/verify
   auth_routes.py      /api/auth/register, /login, /me (GET + PATCH)
   users.py           Postgres-backed user accounts (bcrypt)
+  chats.py           Postgres-backed chat history (display-only - see Architecture)
+  chats_routes.py    /api/chats, /api/chats/{id}/messages
   airport_data.py    shared CSV loader (data/airports.csv)
   airport_lookup.py  IATA/city code lookup tool - in-memory + semantic search
   flight_search.py   search_flights / get_booking_link tools, flight-card builders
   tracing.py         optional Langfuse wiring
-  schema.sql         users table
+  schema.sql         users, chats, chat_messages tables
   data/airports.csv           source airport/city data
   data/airport_index.npz      generated embeddings index (gitignored)
-  scripts/build_airport_index.py   one-time CSV -> embeddings index builder
+  scripts/build_airport_index.py   CSV -> embeddings index builder - re-run whenever
+                                    airports.csv changes; airport_lookup.py detects a
+                                    stale index at startup and refuses to boot with an
+                                    explicit message telling you to re-run this
 web/
   src/pages/         Landing, Login, Register, Dashboard
   src/components/     Sidebar, ChatPanel, FlightCard, auth dialog, shadcn/ui primitives
@@ -194,9 +212,3 @@ docker-compose.yml   postgres (user accounts) + backend + frontend
 
 - Let the user pick a different outbound leg for round trips (currently
   only the top-ranked one is searched).
-- Mobile responsiveness hasn't been specifically tested.
-- Persist chat history across a page reload (currently in-memory per
-  WebSocket connection only).
-- If `backend/data/airports.csv` ever changes, re-run
-  `scripts/build_airport_index.py` to rebuild the embeddings index (it
-  overwrites `data/airport_index.npz`, safe to re-run).
