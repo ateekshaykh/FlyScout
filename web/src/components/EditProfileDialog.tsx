@@ -14,9 +14,11 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { apiErrorMessage } from "@/lib/api"
 import { useAuth } from "@/lib/auth"
+import { useToast } from "@/lib/toast"
 
 export function EditProfileDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const { user, updateName } = useAuth()
+  const toast = useToast()
   const [name, setName] = useState(user?.name ?? "")
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -40,6 +42,7 @@ export function EditProfileDialog({ open, onOpenChange }: { open: boolean; onOpe
     try {
       await updateName(trimmed)
       onOpenChange(false)
+      toast("Profile updated")
     } catch (err) {
       setError(apiErrorMessage(err, "Couldn't update your name - please try again."))
     } finally {

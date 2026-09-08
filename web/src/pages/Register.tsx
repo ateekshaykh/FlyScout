@@ -9,8 +9,10 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { apiErrorMessage } from "@/lib/api"
 import { useAuth } from "@/lib/auth"
+import { useDocumentTitle } from "@/lib/useDocumentTitle"
 
 export default function Register() {
+  useDocumentTitle("Create your account - FlyScout")
   const { register } = useAuth()
   const navigate = useNavigate()
 
