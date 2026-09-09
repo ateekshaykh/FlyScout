@@ -66,6 +66,30 @@ export async function deleteChat(chatId: string): Promise<void> {
   await api.delete(`/api/chats/${chatId}`)
 }
 
+// Durable travel preferences - unlike chats above, these are meant to be
+// read back and applied to every future search (see backend/preferences.py).
+export interface UserPreferences {
+  max_stops: number | null
+  preferred_cabin: string | null
+  preferred_airlines: string[]
+  avoided_airlines: string[]
+  max_price: number | null
+  notes: string | null
+}
+
+export async function getPreferences(): Promise<UserPreferences> {
+  const { data } = await api.get<UserPreferences>("/api/preferences")
+  return data
+}
+
+/** PUT, not PATCH - always send the complete object; an omitted/blank
+ * field genuinely clears that preference (unlike the agent's own
+ * save_preference tool, which only ever merges in what it's told). */
+export async function updatePreferences(preferences: UserPreferences): Promise<UserPreferences> {
+  const { data } = await api.put<UserPreferences>("/api/preferences", preferences)
+  return data
+}
+
 /** Extracts a human-readable message from a failed axios request to our API. */
 export function apiErrorMessage(err: unknown, fallback: string): string {
   if (axios.isAxiosError(err)) {

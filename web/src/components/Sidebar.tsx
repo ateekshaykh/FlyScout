@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react"
 import type { MouseEvent } from "react"
 import { useNavigate } from "react-router-dom"
-import { LogOut, MessageSquare, Moon, Plane, Plus, Sun, Trash2 } from "lucide-react"
+import { LogOut, MessageSquare, Moon, Plane, Plus, SlidersHorizontal, Sun, Trash2 } from "lucide-react"
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
 import { EditProfileDialog } from "@/components/EditProfileDialog"
+import { PreferencesDialog } from "@/components/PreferencesDialog"
 import { useAuth } from "@/lib/auth"
 import { deleteChat, listChats, type ChatSummary } from "@/lib/api"
 import { applyTheme, getStoredTheme, type Theme } from "@/lib/theme"
@@ -35,6 +36,7 @@ export function Sidebar({ onNewChat, onClose, activeChatId, onSelectChat, chatsV
   const navigate = useNavigate()
   const [theme, setTheme] = useState<Theme>("light")
   const [editProfileOpen, setEditProfileOpen] = useState(false)
+  const [preferencesOpen, setPreferencesOpen] = useState(false)
   const [chats, setChats] = useState<ChatSummary[]>([])
 
   useEffect(() => {
@@ -174,6 +176,12 @@ export function Sidebar({ onNewChat, onClose, activeChatId, onSelectChat, chatsV
             </>
           )}
         </Button>
+
+        <Button onClick={() => setPreferencesOpen(true)} variant="ghost" className="w-full justify-start gap-2 text-muted-foreground">
+          <SlidersHorizontal className="h-4 w-4" />
+          Preferences
+        </Button>
+        <PreferencesDialog open={preferencesOpen} onOpenChange={setPreferencesOpen} />
 
         <Separator className="my-2" />
 

@@ -28,6 +28,8 @@ from auth_routes import router as auth_router
 from chats import chat_store, derive_title
 from chats_routes import router as chats_router
 from flight_search import SessionState, build_flight_cards, build_outbound_card, build_outbound_option_cards
+from preferences import preference_store
+from preferences_routes import router as preferences_router
 from tracing import flush_tracing, setup_tracing
 from users import User, user_store
 
@@ -44,12 +46,14 @@ async def lifespan(app: FastAPI):
     airport_lookup.load()
     await user_store.connect()
     await chat_store.connect()
-    logger.info("Loaded airport_lookup index; connected to Postgres (user_store, chat_store)")
+    await preference_store.connect()
+    logger.info("Loaded airport_lookup index; connected to Postgres (user_store, chat_store, preference_store)")
     try:
         yield
     finally:
         await user_store.close()
         await chat_store.close()
+        await preference_store.close()
         flush_tracing()
 
 
@@ -71,6 +75,7 @@ app.add_middleware(
 
 app.include_router(auth_router)
 app.include_router(chats_router)
+app.include_router(preferences_router)
 
 
 @app.get("/")
@@ -96,12 +101,16 @@ async def _run_chat_loop(websocket: WebSocket, user: User, chat_id: str | None) 
     memory below is ALWAYS fresh per connection - see chats.py's module
     docstring for why persisted history is never fed back into it.
     """
-    agent = build_agent()
+    # Unlike everything else built fresh below, preferences ARE meant to
+    # carry over between connections - see preferences.py's module
+    # docstring for why that's safe here specifically.
+    preferences = await preference_store.get(user.id)
+    agent = build_agent(preferences)
     # In-memory session (no db_path) - history lives only for this connection.
     session = SQLiteSession(str(uuid.uuid4()))
     # Local (never sent to the LLM) state - lets get_booking_link refer back
     # to search_flights's numbered results within this same connection.
-    session_state = SessionState()
+    session_state = SessionState(user_id=user.id, preferences=preferences)
 
     try:
         while True:

@@ -1,9 +1,12 @@
 """
 Builds the OpenAI Agents SDK `Agent` for this app: its instructions, model,
-and the three tools it's allowed to call (lookup_airport_code,
-search_flights, get_booking_link). Kept separate from main.py so the agent's
-own definition - what it's told to do, and what it can do - isn't tangled up
-with FastAPI/WebSocket plumbing.
+and the five tools it's allowed to call (lookup_airport_code,
+search_flights, select_outbound_flight, get_booking_link,
+save_preference). Kept separate from main.py so the agent's own definition
+- what it's told to do, and what it can do - isn't tangled up with
+FastAPI/WebSocket plumbing. build_agent() takes the CALLING user's saved
+Preferences (preferences.py) so they can be interpolated into the
+instructions fresh per connection, the same way today's date already is.
 
 NOTE: tracing.setup_tracing() (called once, from main.py) must run before
 build_agent() is ever called - the OpenAI Agents SDK instrumentation has to
@@ -18,17 +21,45 @@ from agents import Agent
 
 from airport_lookup import lookup_airport_code
 from flight_search import get_booking_link, search_flights, select_outbound_flight
+from preferences import Preferences, save_preference
 
 MODEL = "gpt-4o-mini"
 
 
-def _build_instructions() -> str:
+def _describe_preferences(preferences: Preferences) -> str:
+    """Plain-English summary of saved preferences, for interpolation into
+    the system prompt - the model has no other way to know what's already
+    been saved (SessionState.preferences is Python-only state, invisible
+    to it unless it's spelled out here)."""
+    if preferences.is_empty():
+        return "No saved preferences yet."
+
+    stops_labels = {1: "non-stop flights only", 2: "1 stop or fewer", 3: "2 stops or fewer"}
+    parts = []
+    if preferences.max_stops:
+        parts.append(stops_labels.get(preferences.max_stops, f"stops <= {preferences.max_stops}"))
+    if preferences.preferred_cabin:
+        parts.append(f"{preferences.preferred_cabin} cabin")
+    if preferences.preferred_airlines:
+        parts.append(f"prefers {', '.join(preferences.preferred_airlines)}")
+    if preferences.avoided_airlines:
+        parts.append(f"avoids {', '.join(preferences.avoided_airlines)}")
+    if preferences.max_price:
+        parts.append(f"budget up to {preferences.max_price}")
+    enforceable = "; ".join(parts) if parts else "no enforceable preferences set"
+
+    notes_line = f" Notes (reminder only, never enforced - see below): {preferences.notes}" if preferences.notes else ""
+    return f"{enforceable}.{notes_line}"
+
+
+def _build_instructions(preferences: Preferences) -> str:
     # The model has no clock of its own - without this it guesses "today"
     # from its training data, which is stale by years. Computed fresh per
     # agent build (i.e. per chat connection) rather than once at import
     # time, so a long-lived server doesn't drift onto yesterday's date.
     today = datetime.now().astimezone()
     today_str = today.strftime("%A, %Y-%m-%d")
+    preferences_str = _describe_preferences(preferences)
 
     return f"""You are FlyScout, a friendly, efficient AI flight booking assistant.
 
@@ -42,7 +73,17 @@ Ask clarifying questions when trip details (origin, destination, dates,
 number of passengers, cabin class) are missing. Keep answers concise and
 well-formatted for a chat window.
 
-You have four tools:
+Saved preferences for this user: {preferences_str}
+Apply the enforceable ones (stops, cabin, preferred/avoided airlines, max
+price) to every search_flights call by default, and briefly say you're
+doing so (e.g. "applying your non-stop preference") - but let an explicit
+ask for THIS search override it without argument. Any "Notes" listed above
+are NOT enforceable - Google Flights has no way to filter by seat type,
+meal preference, etc. - so just mention them at the natural moment (e.g.
+when handing off a booking link: "remember to pick a window seat at
+checkout"), never imply you searched or filtered by them.
+
+You have five tools:
 - lookup_airport_code: resolves a city/airport name or code to a real IATA
   code. ALWAYS call this for the origin and destination before searching
   flights - never guess or reuse a code from memory. If it reports several
@@ -79,6 +120,13 @@ You have four tools:
 - get_booking_link: retries getting a booking link for one option when
   search_flights's (or select_outbound_flight's) inline attempt didn't
   produce one, or after the user searches again.
+- save_preference: call this when the user states a DURABLE travel
+  preference - language like "always", "only", "in general", "remember
+  that" - NOT a one-off ask for the current search alone (pass that
+  directly to search_flights's own args instead). If it's ambiguous which
+  they mean, ask before saving. Only pass the field(s) they actually just
+  stated; leave the rest out so previously saved preferences for other
+  fields aren't touched. Confirm briefly once saved.
 
 Prices are live fares that change constantly, and the booking link sends
 the user to the vendor's OWN page, which is authoritative and outside your
@@ -107,10 +155,10 @@ completed, say so plainly with the real reason and stop there - do not
 follow it with alternative-site advice."""
 
 
-def build_agent() -> Agent:
+def build_agent(preferences: Preferences) -> Agent:
     return Agent(
         name="FlyScout",
-        instructions=_build_instructions(),
+        instructions=_build_instructions(preferences),
         model=MODEL,
-        tools=[lookup_airport_code, search_flights, select_outbound_flight, get_booking_link],
+        tools=[lookup_airport_code, search_flights, select_outbound_flight, get_booking_link, save_preference],
     )

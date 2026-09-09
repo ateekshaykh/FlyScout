@@ -91,6 +91,16 @@ class SessionState:
     stashed here.
     """
 
+    # No default - unlike every field below, this MUST be set at
+    # construction (main.py passes the connection's authenticated user id),
+    # so it has to come first per dataclass field-ordering rules (a
+    # non-default field can't follow a defaulted one).
+    user_id: str
+    # Loaded once per connection from Postgres (preferences.py) - safe to
+    # reuse across searches, unlike everything else here: see
+    # preferences.py's module docstring for why preferences aren't subject
+    # to the same "never trust stale data" rule as flight results.
+    preferences: "Preferences | None" = None
     itineraries: dict[int, dict] = field(default_factory=dict)
     search_params: dict | None = None
     # Booking links resolved inline during the last search_flights call,
@@ -136,13 +146,23 @@ async def search_flights(
     outbound_date: str,
     return_date: str | None = None,
     adults: int = 1,
-    travel_class: str = "economy",
+    travel_class: str | None = None,
+    max_stops: int | None = None,
+    preferred_airlines: list[str] | None = None,
+    avoided_airlines: list[str] | None = None,
+    max_price: int | None = None,
     currency: str = "INR",
 ) -> str:
     """Search real flights on Google Flights (via SerpAPI).
 
     Always resolve place names to IATA codes with lookup_airport_code first
     - this tool needs real 3-letter codes, not free-text city/airport names.
+
+    max_stops/preferred_airlines/avoided_airlines/max_price/travel_class
+    all fall back to the user's SAVED preferences (see save_preference) when
+    omitted here - only pass one explicitly when the user is overriding
+    their usual preference for THIS search specifically, or has no saved
+    preference for it yet and just stated one for this search alone.
 
     Args:
         origin_iata: 3-letter IATA departure airport or city code (e.g. "SFO", "NYC").
@@ -151,6 +171,16 @@ async def search_flights(
         return_date: Return date as YYYY-MM-DD for a round trip. Omit entirely for one-way.
         adults: Number of adult passengers (default 1).
         travel_class: One of "economy", "premium_economy", "business", "first".
+            Omit to use the saved preference, defaulting to "economy" if there isn't one.
+        max_stops: 1 = nonstop only, 2 = 1 stop or fewer, 3 = 2 stops or
+            fewer. Omit to use the saved preference (if any) or allow any number of stops.
+        preferred_airlines: IATA codes or alliance names (STAR_ALLIANCE,
+            SKYTEAM, ONEWORLD) to restrict results to. Omit to use the saved preference.
+        avoided_airlines: Same format - airlines/alliances to exclude. Omit
+            to use the saved preference. Can't be combined with
+            preferred_airlines in the same search - if both would apply,
+            preferred_airlines (the more specific ask) wins.
+        max_price: Maximum ticket price. Omit to use the saved preference (if any) or leave unlimited.
         currency: 3-letter ISO currency code for prices (default "INR"). Only
             override this if the user explicitly asks for a different currency.
 
@@ -165,7 +195,14 @@ async def search_flights(
         their choice to search returns priced against it. Or a plain
         message if the search failed or found nothing.
     """
-    travel_class_code = _TRAVEL_CLASS.get(travel_class.lower().replace(" ", "_"), 1)
+    prefs = ctx.context.preferences
+    effective_cabin = travel_class or (prefs.preferred_cabin if prefs else None) or "economy"
+    effective_stops = max_stops if max_stops is not None else (prefs.max_stops if prefs else None)
+    effective_preferred = preferred_airlines if preferred_airlines is not None else (prefs.preferred_airlines if prefs else None)
+    effective_avoided = avoided_airlines if avoided_airlines is not None else (prefs.avoided_airlines if prefs else None)
+    effective_max_price = max_price if max_price is not None else (prefs.max_price if prefs else None)
+
+    travel_class_code = _TRAVEL_CLASS.get(effective_cabin.lower().replace(" ", "_"), 1)
     is_round_trip = bool(return_date)
     origin = origin_iata.upper()
     destination = destination_iata.upper()
@@ -184,6 +221,17 @@ async def search_flights(
     }
     if is_round_trip:
         params["return_date"] = return_date
+    if effective_stops:
+        params["stops"] = effective_stops
+    if effective_max_price:
+        params["max_price"] = effective_max_price
+    # SerpAPI rejects include_airlines and exclude_airlines together in one
+    # request - if both would apply (e.g. a saved "avoid X" plus a saved
+    # "prefer Y"), the more specific ask (an explicit allow-list) wins.
+    if effective_preferred:
+        params["include_airlines"] = ",".join(effective_preferred)
+    elif effective_avoided:
+        params["exclude_airlines"] = ",".join(effective_avoided)
 
     try:
         outbound = await _run_search(params)

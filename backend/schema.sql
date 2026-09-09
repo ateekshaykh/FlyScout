@@ -59,3 +59,18 @@ ALTER TABLE chat_messages ADD CONSTRAINT chat_messages_kind_check
     CHECK (kind IN ('user', 'assistant', 'flights', 'outbound_options', 'notice'));
 
 CREATE INDEX IF NOT EXISTS idx_chat_messages_chat_created ON chat_messages (chat_id, created_at);
+
+-- Durable travel preferences - one row per user, unlike chat history above.
+-- Safe (and correct) to feed back into the agent's own context every
+-- connection: unlike flight results, these don't go stale - see
+-- preferences.py's module docstring.
+CREATE TABLE IF NOT EXISTS user_preferences (
+    user_id            UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    max_stops          SMALLINT,               -- NULL = no preference; else SerpAPI's `stops` value (1/2/3)
+    preferred_cabin    TEXT,                   -- economy/premium_economy/business/first
+    preferred_airlines TEXT[] NOT NULL DEFAULT '{}',
+    avoided_airlines   TEXT[] NOT NULL DEFAULT '{}',
+    max_price          INTEGER,
+    notes              TEXT,                   -- freeform, non-enforceable reminders (e.g. seat type)
+    updated_at         TIMESTAMPTZ NOT NULL DEFAULT now()
+);
