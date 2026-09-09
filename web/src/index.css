@@ -103,6 +103,13 @@ body {
 }
 
 .dark {
+  /* Without this, native form controls (a <select>'s own dropdown popup,
+     scrollbars, etc.) keep rendering with light-mode chrome even in dark
+     mode - :root's color-scheme: light above applies everywhere this
+     class doesn't override it. That's what made the Preferences dialog's
+     Stops/Cabin dropdowns show barely-legible text on a white popup
+     background while the rest of the page was dark. */
+  color-scheme: dark;
   --background: oklch(0.145 0 0);
   --foreground: oklch(0.985 0 0);
   --card: oklch(0.205 0 0);
