@@ -158,6 +158,17 @@ body {
   button:not(:disabled), [role="button"]:not(:disabled) {
     cursor: pointer;
   }
+  /* color-scheme (above) fixes the popup's overall light/dark chrome, but
+     only to the browser's own generic dark palette - a mid-gray that
+     doesn't match this app's actual (near-black) --popover surface.
+     background-color/color on <option> are the one native-<select> style
+     hook Chromium/Firefox genuinely apply inside the popup itself, so this
+     pins it to the real theme color instead of leaving it to the browser's
+     default guess. */
+  select option {
+    background-color: var(--popover);
+    color: var(--popover-foreground);
+  }
   html {
     @apply font-sans;
   }
