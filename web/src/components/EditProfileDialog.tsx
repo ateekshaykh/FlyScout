@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import type { FormEvent } from "react"
 
 import { Button } from "@/components/ui/button"
@@ -25,13 +25,20 @@ export function EditProfileDialog({ open, onOpenChange }: { open: boolean; onOpe
 
   // Re-seed the input from the current name each time the dialog opens,
   // so a previous edit/cancel doesn't leave stale text behind.
-  function handleOpenChange(next: boolean) {
-    if (next) {
-      setName(user?.name ?? "")
-      setError(null)
-    }
-    onOpenChange(next)
-  }
+  //
+  // Watches the `open` PROP directly rather than wrapping onOpenChange -
+  // this dialog is opened by a separate Sidebar button flipping `open`
+  // externally (setEditProfileOpen(true)), not by a DialogTrigger inside
+  // this component, and the underlying Dialog primitive only calls
+  // onOpenChange for transitions IT initiates (Escape, the close button) -
+  // never just because its `open` prop changed from outside. An
+  // onOpenChange-based version of this re-seed silently never ran (same
+  // bug found and fixed the same way in the sibling PreferencesDialog.tsx).
+  useEffect(() => {
+    if (!open) return
+    setName(user?.name ?? "")
+    setError(null)
+  }, [open, user])
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
@@ -51,7 +58,7 @@ export function EditProfileDialog({ open, onOpenChange }: { open: boolean; onOpe
   }
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <form onSubmit={handleSubmit}>
           <DialogHeader>
