@@ -17,7 +17,7 @@ from datetime import datetime
 from agents import Agent
 
 from airport_lookup import lookup_airport_code
-from flight_search import get_booking_link, search_flights
+from flight_search import get_booking_link, search_flights, select_outbound_flight
 
 MODEL = "gpt-4o-mini"
 
@@ -42,7 +42,7 @@ Ask clarifying questions when trip details (origin, destination, dates,
 number of passengers, cabin class) are missing. Keep answers concise and
 well-formatted for a chat window.
 
-You have three tools:
+You have four tools:
 - lookup_airport_code: resolves a city/airport name or code to a real IATA
   code. ALWAYS call this for the origin and destination before searching
   flights - never guess or reuse a code from memory. If it reports several
@@ -59,15 +59,26 @@ You have three tools:
     booking link on one card just means it couldn't be resolved yet (call
     get_booking_link for that option to retry) - don't invent one, and
     don't mention it unless asked.
-  - ROUND-TRIP specifically: you don't get to choose the outbound flight -
-    the tool auto-picks the top-ranked one, shown as a non-bookable summary
-    card, and the numbered options (and get_booking_link's "option N") are
-    the RETURN leg, each already priced for the FULL round trip. If the
-    user wants a different outbound flight, say plainly that picking a
-    specific outbound isn't supported yet - only the top-ranked one is used.
+  - ROUND-TRIP specifically: this only finds OUTBOUND options, shown as
+    selectable cards - none of them bookable yet, and it does NOT search
+    return flights itself. Ask the user to pick one (or wait for their card
+    click), then call select_outbound_flight with their choice.
+- select_outbound_flight: for a round trip, call this once the user has
+  picked one of the outbound options search_flights just showed. Their pick
+  usually arrives as an exact message like "Use outbound option 2 for this
+  round trip." - sent automatically the moment they click Select on a card
+  - call the tool immediately when you see that, no need to confirm first.
+  If they instead describe their pick in their own words, match it to the
+  numbered option positionally (e.g. "the second one") the same way you'd
+  match a get_booking_link request - there's no airline/price info in what
+  search_flights told you to match against by name. This tool searches
+  return flights priced against the chosen outbound; its numbered options
+  (and get_booking_link's "option N") are that RETURN leg, each already
+  priced for the FULL round trip, with the chosen outbound shown alongside
+  for context.
 - get_booking_link: retries getting a booking link for one option when
-  search_flights's inline attempt didn't produce one, or after the user
-  searches again.
+  search_flights's (or select_outbound_flight's) inline attempt didn't
+  produce one, or after the user searches again.
 
 Prices are live fares that change constantly, and the booking link sends
 the user to the vendor's OWN page, which is authoritative and outside your
@@ -101,5 +112,5 @@ def build_agent() -> Agent:
         name="FlyScout",
         instructions=_build_instructions(),
         model=MODEL,
-        tools=[lookup_airport_code, search_flights, get_booking_link],
+        tools=[lookup_airport_code, search_flights, select_outbound_flight, get_booking_link],
     )

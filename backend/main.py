@@ -27,7 +27,7 @@ from auth import get_user_from_websocket
 from auth_routes import router as auth_router
 from chats import chat_store, derive_title
 from chats_routes import router as chats_router
-from flight_search import SessionState, build_flight_cards, build_outbound_card
+from flight_search import SessionState, build_flight_cards, build_outbound_card, build_outbound_option_cards
 from tracing import flush_tracing, setup_tracing
 from users import User, user_store
 
@@ -121,10 +121,11 @@ async def _run_chat_loop(websocket: WebSocket, user: User, chat_id: str | None) 
 
             await _safe_append_message(chat_id, "user", text=user_text)
 
-            # search_flights REPLACES this dict (not mutates) each time it
-            # runs - an identity change means this turn produced fresh
-            # results worth sending as structured cards.
+            # search_flights/select_outbound_flight REPLACE these dicts (not
+            # mutate) each time they run - an identity change means this
+            # turn produced fresh results worth sending as structured cards.
             itineraries_before = session_state.itineraries
+            outbound_options_before = session_state.outbound_options
 
             result = Runner.run_streamed(agent, user_text, session=session, context=session_state)
 
@@ -140,10 +141,18 @@ async def _run_chat_loop(websocket: WebSocket, user: User, chat_id: str | None) 
             if assistant_text:
                 await _safe_append_message(chat_id, "assistant", text=assistant_text)
 
+            if session_state.outbound_options is not outbound_options_before and session_state.outbound_options:
+                options_payload = {"options": build_outbound_option_cards(session_state)}
+                await websocket.send_json({"type": "outbound_options", **options_payload})
+                await _safe_append_message(chat_id, "outbound_options", payload=options_payload)
+
             if session_state.itineraries is not itineraries_before and session_state.itineraries:
+                flight_cards = build_flight_cards(session_state)
                 flights_payload = {
-                    "outbound": build_outbound_card(session_state),  # None for one-way
-                    "flights": build_flight_cards(session_state),
+                    # None for one-way; for a round trip, priced from flight_cards
+                    # (the cheapest return option) - see build_outbound_card.
+                    "outbound": build_outbound_card(session_state, flight_cards),
+                    "flights": flight_cards,
                 }
                 await websocket.send_json({"type": "flights", **flights_payload})
                 await _safe_append_message(chat_id, "flights", payload=flights_payload)

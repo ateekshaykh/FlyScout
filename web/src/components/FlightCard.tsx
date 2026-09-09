@@ -37,18 +37,43 @@ function AirlineBadge({ airline, logoUrl }: { airline: string | null; logoUrl: s
 
 interface FlightCardProps {
   flight: FlightCardData
-  /** "outbound-summary" is the auto-picked round-trip outbound leg - shown
-   * for context only, not independently priced or bookable (the paired
-   * return card's price already covers the full round trip). */
-  variant?: "bookable" | "outbound-summary"
+  /** "outbound-summary" is the round-trip outbound leg the user already
+   * picked - shown for context only, not independently priced or bookable
+   * (the paired return card's price already covers the full round trip).
+   * "outbound-option" is one of several CANDIDATE outbound legs awaiting a
+   * pick (see onSelect) - same "not independently priced yet" styling, but
+   * with a Select button instead of just a note. */
+  variant?: "bookable" | "outbound-summary" | "outbound-option"
   /** Badges - is this the cheapest / fastest option among the results it was
    * returned alongside? Uses the same icons as the matching prompt chips. */
   isCheapest?: boolean
   isFastest?: boolean
+  /** variant "outbound-option" only - called when the user picks this one. */
+  onSelect?: () => void
+  /** variant "outbound-option" only - true once a sibling option in the same
+   * group has already been picked, so a double-click can't fire two searches. */
+  disabled?: boolean
+  /** True when `flight.price` is a ROUND-TRIP total (both legs), not a
+   * single-leg fare - changes the price area's wording so it's never
+   * mistaken for a one-way price. Google Flights never splits a round
+   * trip's fare per leg (see backend/flight_search.py), so this is about
+   * labeling the one real total honestly, not showing two separate prices. */
+  roundTrip?: boolean
 }
 
-export function FlightCard({ flight, variant = "bookable", isCheapest = false, isFastest = false }: FlightCardProps) {
-  const isSummary = variant === "outbound-summary"
+export function FlightCard({
+  flight,
+  variant = "bookable",
+  isCheapest = false,
+  isFastest = false,
+  onSelect,
+  disabled = false,
+  roundTrip = false,
+}: FlightCardProps) {
+  // Both share the dashed/muted "not independently priced or bookable yet"
+  // styling - they differ only in the CTA area below (a plain note vs a
+  // Select button).
+  const isNotBookable = variant === "outbound-summary" || variant === "outbound-option"
   const hasLink = Boolean(flight.booking_url)
   // No color classes here - the default Button/buttonVariants() variant
   // already carries the gradient CTA styling; this just sets shape/spacing.
@@ -63,7 +88,7 @@ export function FlightCard({ flight, variant = "bookable", isCheapest = false, i
   return (
     <div
       className={`flex flex-col gap-3 rounded-2xl border p-5 shadow-sm transition ${
-        isSummary ? "border-dashed border-border bg-muted" : "border-border bg-card hover:shadow-md dark:hover:shadow-none"
+        isNotBookable ? "border-dashed border-border bg-muted" : "border-border bg-card hover:shadow-md dark:hover:shadow-none"
       }`}
     >
       {(isCheapest || isFastest) && (
@@ -93,9 +118,9 @@ export function FlightCard({ flight, variant = "bookable", isCheapest = false, i
         <div className="flex items-center gap-2 sm:w-40 sm:shrink-0">
           <AirlineBadge airline={flight.airline} logoUrl={flight.airline_logo} />
           <div>
-            {isSummary && (
+            {isNotBookable && (
               <div className="mb-0.5 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
-                Outbound
+                {variant === "outbound-option" ? "Outbound option" : "Outbound"}
               </div>
             )}
             <div className="text-sm font-semibold text-foreground">{flight.airline ?? "Unknown airline"}</div>
@@ -134,18 +159,35 @@ export function FlightCard({ flight, variant = "bookable", isCheapest = false, i
           </div>
         </div>
 
-        {/* Pricing + CTA - the outbound summary isn't independently priced or
-            bookable, so it gets a plain note here instead. */}
+        {/* Pricing + CTA. "outbound-option" has no price yet at all (see its
+            note below) - Google doesn't price a lone leg, and which return
+            it'll be paired with isn't chosen yet either. "outbound-summary"
+            DOES have a real price once shown (the cheapest of the return
+            options below, computed server-side - see build_outbound_card) -
+            rendered like a bookable price, just without a CTA (this leg
+            alone was never independently bookable to begin with). */}
         <div className="flex items-center justify-between gap-4 sm:w-40 sm:flex-col sm:items-end sm:justify-center sm:gap-1">
-          {isSummary ? (
-            <div className="text-xs text-muted-foreground italic">Priced with return below</div>
+          {variant === "outbound-option" ? (
+            <>
+              <div className="text-xs text-muted-foreground italic">Priced with your return</div>
+              <Button onClick={onSelect} disabled={disabled} className={ctaClassName}>
+                Select
+              </Button>
+            </>
+          ) : variant === "outbound-summary" ? (
+            <div className="text-right">
+              <div className="text-lg font-bold tabular-nums text-foreground">
+                {flight.price != null ? `From ${formatPrice(flight.price, flight.currency)}` : "—"}
+              </div>
+              <div className="text-xs text-muted-foreground">round trip total, per person</div>
+            </div>
           ) : (
             <>
               <div className="text-right">
                 <div className="text-lg font-bold tabular-nums text-foreground">
                   {formatPrice(flight.price, flight.currency)}
                 </div>
-                <div className="text-xs text-muted-foreground">per person</div>
+                <div className="text-xs text-muted-foreground">{roundTrip ? "round trip total, per person" : "per person"}</div>
                 <div className="text-[10px] text-muted-foreground">Confirm on airline site</div>
               </div>
               {hasLink ? (

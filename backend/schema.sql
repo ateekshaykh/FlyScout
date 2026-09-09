@@ -42,11 +42,20 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     chat_id     UUID NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
     -- Mirrors the frontend's ChatItem union (web/src/components/ChatPanel.tsx)
     -- one-to-one, so a stored row needs no translation to become a ChatItem.
-    kind        TEXT NOT NULL CHECK (kind IN ('user', 'assistant', 'flights', 'notice')),
+    kind        TEXT NOT NULL CHECK (kind IN ('user', 'assistant', 'flights', 'outbound_options', 'notice')),
     text        TEXT,     -- 'user' / 'assistant' / 'notice'
-    payload     JSONB,    -- 'flights': {"outbound": ..., "flights": [...]}
+    payload     JSONB,    -- 'flights': {"outbound": ..., "flights": [...]}; 'outbound_options': {"options": [...]}
     tone        TEXT,     -- 'notice' only: 'system' | 'error'
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Re-running this file against an already-initialized database (e.g. after
+-- adding 'outbound_options' above) needs an explicit ALTER - CREATE TABLE
+-- IF NOT EXISTS above is a no-op once the table already exists, so it alone
+-- would never widen an existing CHECK constraint. Safe to re-run: DROP IF
+-- EXISTS handles both "not created yet" and "already correct".
+ALTER TABLE chat_messages DROP CONSTRAINT IF EXISTS chat_messages_kind_check;
+ALTER TABLE chat_messages ADD CONSTRAINT chat_messages_kind_check
+    CHECK (kind IN ('user', 'assistant', 'flights', 'outbound_options', 'notice'));
 
 CREATE INDEX IF NOT EXISTS idx_chat_messages_chat_created ON chat_messages (chat_id, created_at);

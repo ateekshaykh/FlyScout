@@ -14,6 +14,10 @@ type ChatItem =
   | { kind: "user"; id: string; text: string }
   | { kind: "assistant"; id: string; text: string }
   | { kind: "flights"; id: string; outbound: FlightCardData | null; flights: FlightCardData[] }
+  // Round-trip outbound leg CANDIDATES, awaiting the user's pick - see
+  // FlightCard's "outbound-option" variant and select_outbound_flight
+  // (backend/flight_search.py).
+  | { kind: "outbound-options"; id: string; options: FlightCardData[] }
   | { kind: "notice"; id: string; text: string; tone: "system" | "error" }
 
 // chatId is read at connect-time (including on the auto-reconnect below), not
@@ -43,6 +47,10 @@ function storedMessageToChatItem(row: StoredChatMessage): ChatItem {
     case "flights": {
       const payload = row.payload as { outbound: FlightCardData | null; flights: FlightCardData[] } | null
       return { kind: "flights", id: uid(), outbound: payload?.outbound ?? null, flights: payload?.flights ?? [] }
+    }
+    case "outbound_options": {
+      const payload = row.payload as { options: FlightCardData[] } | null
+      return { kind: "outbound-options", id: uid(), options: payload?.options ?? [] }
     }
     case "notice":
       return { kind: "notice", id: uid(), text: row.text ?? "", tone: row.tone === "error" ? "error" : "system" }
@@ -83,6 +91,11 @@ export function ChatPanel({ chatId, onRouteUpdate, onChatMeta }: ChatPanelProps)
   // showing the empty-state prompt chips until we know whether there's
   // actually history to show instead.
   const [historyLoaded, setHistoryLoaded] = useState(!chatId)
+  // Chat-item ids of "outbound-options" groups where the user has already
+  // clicked Select on one card - disables the rest of that group's buttons
+  // so a double-click (or picking two different ones) can't fire two
+  // separate return-flight searches for the same round trip.
+  const [resolvedOutboundGroups, setResolvedOutboundGroups] = useState<Set<string>>(new Set())
 
   const wsRef = useRef<WebSocket | null>(null)
   const currentAssistantId = useRef<string | null>(null)
@@ -147,6 +160,7 @@ export function ChatPanel({ chatId, onRouteUpdate, onChatMeta }: ChatPanelProps)
         const data = JSON.parse(event.data) as
           | { type: "text"; text: string }
           | { type: "flights"; outbound: FlightCardData | null; flights: FlightCardData[] }
+          | { type: "outbound_options"; options: FlightCardData[] }
           | { type: "chat_meta"; chat_id: string; title: string }
           | { type: "done" }
           | { type: "error"; text: string }
@@ -172,6 +186,8 @@ export function ChatPanel({ chatId, onRouteUpdate, onChatMeta }: ChatPanelProps)
         } else if (data.type === "flights") {
           setItems((prev) => [...prev, { kind: "flights", id: uid(), outbound: data.outbound, flights: data.flights }])
           onRouteUpdate?.(deriveRoute(data.flights, data.outbound))
+        } else if (data.type === "outbound_options") {
+          setItems((prev) => [...prev, { kind: "outbound-options", id: uid(), options: data.options }])
         } else if (data.type === "chat_meta") {
           chatIdRef.current = data.chat_id
           onChatMeta?.({ id: data.chat_id, title: data.title })
@@ -213,6 +229,16 @@ export function ChatPanel({ chatId, onRouteUpdate, onChatMeta }: ChatPanelProps)
   function handleSubmit(e: FormEvent) {
     e.preventDefault()
     sendMessage(input)
+  }
+
+  // Clicking Select on an outbound-option card sends this exact, structured
+  // text rather than opening a link (there's no URL to open yet - nothing's
+  // bookable until a return search runs against the chosen outbound) - the
+  // agent is instructed to recognize this precise phrasing and call
+  // select_outbound_flight immediately, no confirmation round-trip needed.
+  function handleSelectOutbound(itemId: string, optionIndex: number) {
+    setResolvedOutboundGroups((prev) => new Set(prev).add(itemId))
+    sendMessage(`Use outbound option ${optionIndex} for this round trip.`)
   }
 
   // Belt-and-braces: explicitly submit on Enter rather than relying on the
@@ -289,11 +315,40 @@ export function ChatPanel({ chatId, onRouteUpdate, onChatMeta }: ChatPanelProps)
           if (item.kind === "flights") {
             const cheapestIndex = findCheapestIndex(item.flights)
             const fastestIndex = findFastestIndex(item.flights)
+            // Present only for round trips (build_outbound_card returns
+            // null for one-way) - reused here to label the return options'
+            // price as a round-trip total rather than a plain one-way fare.
+            const isRoundTrip = item.outbound !== null
             return (
               <div key={item.id} className="space-y-3">
                 {item.outbound && <FlightCard flight={item.outbound} variant="outbound-summary" />}
                 {item.flights.map((f, i) => (
-                  <FlightCard key={f.index} flight={f} isCheapest={i === cheapestIndex} isFastest={i === fastestIndex} />
+                  <FlightCard
+                    key={f.index}
+                    flight={f}
+                    isCheapest={i === cheapestIndex}
+                    isFastest={i === fastestIndex}
+                    roundTrip={isRoundTrip}
+                  />
+                ))}
+              </div>
+            )
+          }
+          if (item.kind === "outbound-options") {
+            const resolved = resolvedOutboundGroups.has(item.id)
+            return (
+              <div key={item.id} className="space-y-3">
+                <p className="text-xs text-muted-foreground">
+                  Pick your outbound flight - return options will be priced against it:
+                </p>
+                {item.options.map((f) => (
+                  <FlightCard
+                    key={f.index}
+                    flight={f}
+                    variant="outbound-option"
+                    disabled={resolved}
+                    onSelect={() => handleSelectOutbound(item.id, f.index)}
+                  />
                 ))}
               </div>
             )

@@ -38,11 +38,11 @@ click through to book on the airline's own site. Built on the
     serving stale semantic matches. Ambiguous names (e.g. "Santiago") come
     back as multiple candidates for the model to ask about, rather than
     guessing.
-  - `search_flights` / `get_booking_link` ([backend/flight_search.py](backend/flight_search.py)) — real
-    flights via SerpAPI's Google Flights engine, one-way and round-trip.
-    Booking links resolve to the *actual* vendor's own booking page (via a
-    server-side redirect-resolution step); nothing here ever processes a
-    payment or completes a purchase.
+  - `search_flights` / `select_outbound_flight` / `get_booking_link`
+    ([backend/flight_search.py](backend/flight_search.py)) — real flights via SerpAPI's Google
+    Flights engine, one-way and round-trip. Booking links resolve to the
+    *actual* vendor's own booking page (via a server-side redirect-resolution
+    step); nothing here ever processes a payment or completes a purchase.
 - **No flight listing goes through the model's text response.** Times,
   prices, and booking links are sent to the frontend as structured card
   data over the WebSocket (a `{"type": "flights", ...}` message); the model
@@ -50,10 +50,14 @@ click through to book on the airline's own site. Built on the
   model would paraphrase/duplicate the card data into prose despite prompt
   instructions not to, so the card data was removed from what it even sees.
 - **Round trips**: Google Flights (and SerpAPI) commit to one outbound leg
-  first (auto-picked, the top-ranked option, shown as a non-bookable
-  summary card), then search again for RETURN options - each already
-  priced for the *full* round trip and independently bookable. Picking a
-  different outbound isn't supported yet.
+  before it'll search RETURN options priced against it. `search_flights`
+  shows all the outbound options as selectable cards (`{"type":
+  "outbound_options", ...}`) and stops there - clicking Select sends a
+  structured chat message the model recognizes, triggering
+  `select_outbound_flight` to search returns priced against that specific
+  choice. Showing the outbound choices costs nothing extra (they're already
+  in `search_flights`'s own response); only the user's actual pick costs a
+  further SerpAPI call.
 - **Auth**: real JWT auth against a Postgres `users` table (bcrypt-hashed
   passwords) - see [backend/auth.py](backend/auth.py), [backend/auth_routes.py](backend/auth_routes.py), [backend/users.py](backend/users.py).
 - **Tracing** ([backend/tracing.py](backend/tracing.py)): optional Langfuse tracing via
@@ -68,7 +72,11 @@ click through to book on the airline's own site. Built on the
 - **SerpAPI key** — [serpapi.com](https://serpapi.com/manage-api-key), powers `search_flights`. Has a
   monthly search quota on the free tier - a single one-way search can cost
   up to 6 SerpAPI calls (1 search + up to 5 booking-link resolutions), so
-  it burns through quota faster than it looks.
+  it burns through quota faster than it looks. A round trip's outbound
+  search is 1 call regardless of how many options are shown; picking one
+  (`select_outbound_flight`) costs up to 6 more (1 return search + up to 5
+  booking-link resolutions) - so it's the same total shape as a one-way
+  search, just deferred until the user actually picks an outbound.
 - **Docker** — for local Postgres ([docker-compose.yml](docker-compose.yml) at the project root); optionally the backend and frontend too, see "run everything in Docker" below.
 - **Node.js** — for the `web/` frontend (unless you're running it via Docker instead).
 - **Langfuse account** (optional) — free at [cloud.langfuse.com](https://cloud.langfuse.com). Skip it
@@ -190,7 +198,7 @@ backend/
   chats_routes.py    /api/chats, /api/chats/{id}/messages
   airport_data.py    shared CSV loader (data/airports.csv)
   airport_lookup.py  IATA/city code lookup tool - in-memory + semantic search
-  flight_search.py   search_flights / get_booking_link tools, flight-card builders
+  flight_search.py   search_flights / select_outbound_flight / get_booking_link tools, flight-card builders
   tracing.py         optional Langfuse wiring
   schema.sql         users, chats, chat_messages tables
   data/airports.csv           source airport/city data
@@ -207,8 +215,3 @@ web/
   nginx.conf         SPA fallback (routes like /login -> index.html)
 docker-compose.yml   postgres (user accounts) + backend + frontend
 ```
-
-## Next steps
-
-- Let the user pick a different outbound leg for round trips (currently
-  only the top-ranked one is searched).

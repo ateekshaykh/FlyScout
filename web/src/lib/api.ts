@@ -46,9 +46,9 @@ export interface ChatSummary {
 // Shaped to match the backend's chat_messages rows (and ChatPanel's own
 // ChatItem union) directly - kind selects which of the other fields is set.
 export interface StoredChatMessage {
-  kind: "user" | "assistant" | "flights" | "notice"
+  kind: "user" | "assistant" | "flights" | "outbound_options" | "notice"
   text: string | null
-  payload: { outbound: unknown; flights: unknown } | null
+  payload: { outbound: unknown; flights: unknown; options: unknown } | null
   tone: "system" | "error" | null
 }
 

@@ -1,18 +1,23 @@
 """
 Flight search (and booking hand-off) via SerpAPI's Google Flights engine.
 
-search_flights() and get_booking_link() are registered on the Agent as
-tools. search_flights expects IATA codes, not free-text place names - the
-agent is instructed (see main.py) to resolve those first with
-lookup_airport_code.
+search_flights(), select_outbound_flight(), and get_booking_link() are
+registered on the Agent as tools. search_flights expects IATA codes, not
+free-text place names - the agent is instructed (see agent.py) to resolve
+those first with lookup_airport_code.
 
 Round trips are a two-step search on Google Flights (and therefore SerpAPI):
 the first call returns OUTBOUND itineraries, each carrying a
 departure_token; a second call with that token returns RETURN itineraries,
 each already priced as the full round trip and carrying its OWN
-booking_token (verified live - see SessionState). search_flights auto-picks
-the top-ranked outbound leg and shows it for context; the RETURN options are
-what's actually bookable, exactly like one-way results are.
+booking_token (verified live - see SessionState). search_flights shows those
+OUTBOUND options as selectable cards and stops there - it does NOT search
+returns itself. select_outbound_flight takes the user's pick and runs that
+second search, so the RETURN options it produces are what's actually
+bookable, exactly like one-way results are. This split means showing the
+outbound choices costs nothing extra (they're all already in the first
+response - only ONE outbound's return search actually costs a further
+SerpAPI call, whichever the user ends up picking).
 
 Booking hand-off is a further two-step flow, the same for one-way results
 and round-trip return options: an itinerary's booking_token fetches
@@ -92,10 +97,17 @@ class SessionState:
     # keyed the same as itineraries - lets the websocket layer build
     # structured flight-card data without a second SerpAPI round trip.
     bookings: dict[int, dict | None] = field(default_factory=dict)
-    # Round-trip only: the single auto-selected OUTBOUND leg, shown as an
-    # informational (non-bookable) card above the return options. None for
-    # one-way searches.
+    # Round-trip only: the CHOSEN outbound leg, shown as an informational
+    # (non-bookable - its price is bundled into the return options' price)
+    # card above the return options. None for one-way searches, or before a
+    # round trip's outbound pick has been made (see outbound_options below).
     outbound_itinerary: dict | None = None
+    # Round-trip only: outbound leg OPTIONS awaiting the user's pick -
+    # populated by search_flights, consumed by select_outbound_flight (which
+    # clears it back to {} once a pick is committed). Empty for a one-way
+    # search, or once a round trip's pick has been made.
+    outbound_options: dict[int, dict] = field(default_factory=dict)
+    outbound_search_params: dict | None = None
 
 
 def _get_client() -> serpapi.Client:
@@ -145,12 +157,13 @@ async def search_flights(
     Returns:
         A short plain-text summary for you to relay in one or two sentences
         - NOT a listing to reproduce. The actual results (times, prices,
-        booking links) are sent to the user directly as flight cards, for
-        both one-way and round-trip searches. For round trip, the numbered
-        options are the RETURN leg (each already priced for the full round
-        trip); the outbound leg shown alongside them is auto-picked (the
-        top-ranked option) and shown for context only. Or a plain message
-        if the search failed or found nothing.
+        booking links) are sent to the user directly as flight cards. For a
+        one-way search, the numbered options are bookable directly. For a
+        round trip, this only finds OUTBOUND options - shown as selectable
+        cards, none of them bookable yet - and does NOT search return
+        flights. Once the user picks one, call select_outbound_flight with
+        their choice to search returns priced against it. Or a plain
+        message if the search failed or found nothing.
     """
     travel_class_code = _TRAVEL_CLASS.get(travel_class.lower().replace(" ", "_"), 1)
     is_round_trip = bool(return_date)
@@ -202,6 +215,11 @@ async def search_flights(
         ctx.context.itineraries = dict(enumerate(shown, start=1))
         ctx.context.search_params = dict(params)
         ctx.context.outbound_itinerary = None
+        # Hygiene in case a PREVIOUS search on this connection was a round
+        # trip that left a pending (unselected) outbound choice behind -
+        # this one-way search supersedes it.
+        ctx.context.outbound_options = {}
+        ctx.context.outbound_search_params = None
 
         # Resolve a booking link for every displayed option up front, in
         # parallel, so they show up right next to each flight instead of
@@ -229,59 +247,106 @@ async def search_flights(
         )
 
     # Round trip: Google Flights (and SerpAPI) commits to ONE outbound leg
-    # first - we auto-pick the top-ranked one - then searches again with its
-    # departure_token to get RETURN options, each already priced as the full
-    # round trip and carrying its OWN booking_token (verified live). So the
-    # "bookable" set here is the return options; the outbound leg is shown
-    # for context only, via ctx.context.outbound_itinerary.
-    top_outbound = outbound_flights[0]
-    token = top_outbound.get("departure_token")
+    # first, then searches again with ITS departure_token to get RETURN
+    # options priced against it. We used to auto-pick the top-ranked
+    # outbound and do that second search immediately; now we stop here and
+    # let the user pick - select_outbound_flight (below) does the second
+    # search once they have. This search's own bookable state (from a
+    # PREVIOUS round trip on this connection, if any) is stale the moment a
+    # new search starts, so it's cleared here rather than left to confuse a
+    # get_booking_link call against the wrong itineraries.
+    ctx.context.itineraries = {}
+    ctx.context.bookings = {}
+    ctx.context.outbound_itinerary = None
+    ctx.context.search_params = None
+
+    shown = outbound_flights[:_DISPLAY_LIMIT]
+    ctx.context.outbound_options = dict(enumerate(shown, start=1))
+    ctx.context.outbound_search_params = dict(params)
+
+    return (
+        f"Found {len(shown)} outbound option(s) from {origin} to {destination} on {outbound_date} "
+        f"for a round trip returning {return_date}. These are already displayed to the user as "
+        f"selectable cards (not bookable yet) - do not list flight numbers, times, or prices in "
+        f"your reply. Ask the user to pick one, then call select_outbound_flight with their choice "
+        f"to search return flights priced against it."
+    )
+
+
+@function_tool
+async def select_outbound_flight(ctx: RunContextWrapper[SessionState], option_number: int) -> str:
+    """Pick a round-trip's outbound flight and search return flights priced against it.
+
+    Call this once the user has picked one of the outbound options
+    search_flights just showed them (usually via an exact message like "Use
+    outbound option 2 for this round trip." - sent automatically when they
+    click Select on a card; call the tool immediately when you see that, no
+    need to confirm first). Only works for the outbound options from the
+    MOST RECENT search_flights call - if the user searched again since, the
+    numbering has changed and this needs a fresh pick.
+
+    Args:
+        option_number: The number (1, 2, 3, ...) of the outbound option the
+            user picked, from search_flights's most recent results.
+
+    Returns:
+        A short plain-text summary for you to relay in one or two sentences
+        - NOT a listing to reproduce. The return options (now bookable,
+        each priced for the full round trip) are sent to the user directly
+        as flight cards, alongside the chosen outbound shown for context.
+        Or a plain message if the option number is stale/invalid or the
+        return search failed.
+    """
+    chosen = ctx.context.outbound_options.get(option_number)
+    params = ctx.context.outbound_search_params
+    if chosen is None or not params:
+        return (
+            "I don't have that outbound option anymore - please run search_flights again "
+            "and pick a fresh option."
+        )
+
+    token = chosen.get("departure_token")
     if not token:
-        ctx.context.itineraries = {}
-        ctx.context.search_params = None
-        ctx.context.bookings = {}
-        ctx.context.outbound_itinerary = None
-        return f"Found outbound flights {origin} -> {destination} on {outbound_date}, but return-leg pricing wasn't available for any of them - try different dates."
+        return "That outbound option doesn't have return-leg pricing available - please pick a different one."
 
     try:
         returning = await _run_search({**params, "departure_token": token})
     except (serpapi.SerpApiError, RuntimeError) as e:
         logger.warning("SerpAPI return-leg search error: %s", e)
-        ctx.context.itineraries = {}
-        ctx.context.search_params = None
-        ctx.context.bookings = {}
-        ctx.context.outbound_itinerary = None
-        return "Found outbound flights, but the return-leg search failed - please try again."
+        return "Found that outbound option, but the return-leg search failed - please try again."
 
     return_flights = (returning.get("best_flights") or []) + (returning.get("other_flights") or [])
     if not return_flights:
-        ctx.context.itineraries = {}
-        ctx.context.search_params = None
-        ctx.context.bookings = {}
-        ctx.context.outbound_itinerary = None
-        return f"Found outbound flights, but no return flights on {return_date} for the selected outbound option - try a different return date."
+        return (
+            "That outbound option has no return flights available for the selected return date - "
+            "please pick a different outbound option, or search again with a different return date."
+        )
 
     shown = return_flights[:_DISPLAY_LIMIT]
     ctx.context.itineraries = dict(enumerate(shown, start=1))
     ctx.context.search_params = dict(params)
-    ctx.context.outbound_itinerary = top_outbound
+    ctx.context.outbound_itinerary = chosen
+    # The pick is now committed - clear the pending choices so a stale
+    # option number from before this pick can't be reused by mistake.
+    ctx.context.outbound_options = {}
+    ctx.context.outbound_search_params = None
 
     bookings = await asyncio.gather(*(_resolve_booking_link(item, params) for item in shown))
     ctx.context.bookings = dict(enumerate(bookings, start=1))
 
+    currency = params.get("currency", "INR")
     prices = [item.get("price") for item in shown if item.get("price") is not None]
     price_range = (
         f"{_currency_symbol(currency)}{min(prices)}-{_currency_symbol(currency)}{max(prices)}"
         if prices
         else "price unavailable"
     )
-    outbound_airline = (top_outbound.get("flights") or [{}])[0].get("airline", "the top-ranked airline")
+    outbound_airline = (chosen.get("flights") or [{}])[0].get("airline", "the selected airline")
     return (
-        f"Found {len(shown)} round-trip option(s) from {origin} to {destination}, departing "
-        f"{outbound_date} and returning {return_date}, paired with the best outbound flight "
-        f"({outbound_airline}) ({price_range} total). These are already displayed to the user as "
-        f"cards - the outbound flight plus selectable return options, each priced for the full "
-        f"round trip. Do not list flight numbers, times, or prices in your reply."
+        f"Found {len(shown)} return option(s) paired with the {outbound_airline} outbound the user "
+        f"picked ({price_range} total). These are already displayed to the user as cards - the "
+        f"chosen outbound flight plus selectable return options, each priced for the full round "
+        f"trip. Do not list flight numbers, times, or prices in your reply."
     )
 
 
@@ -465,18 +530,47 @@ def build_flight_cards(state: SessionState) -> list[dict]:
     ]
 
 
-def build_outbound_card(state: SessionState) -> dict | None:
+def build_outbound_card(state: SessionState, return_flight_cards: list[dict]) -> dict | None:
     """Structured JSON for the round-trip outbound-leg summary card.
 
     None for one-way searches (state.outbound_itinerary is only set for
-    round trips) or when there's nothing stashed. This leg isn't
-    independently priced or bookable - the return card's price already
-    covers the full round trip - so price/booking fields are always null;
-    index 0 is a placeholder (never a real, selectable option number).
+    round trips) or when there's nothing stashed. This leg is never
+    independently priced or bookable - booking_url/book_with are always
+    null - but it's no longer priceless either: Google doesn't split a
+    round trip's fare per leg, only the combined total (see the module
+    docstring), and that total varies by which RETURN option gets paired
+    with this outbound - so `price` here is the CHEAPEST of the currently
+    shown return options (real data, never invented), for the frontend to
+    show as a "from" price. `return_flight_cards` is build_flight_cards's
+    own output - pass it in rather than recomputing, so there's exactly one
+    place per-card prices get resolved (booking price preferred, search-time
+    price as fallback - see _itinerary_to_card).
     """
     if state.outbound_itinerary is None:
         return None
     currency = (state.search_params or {}).get("currency", "INR")
     card = _itinerary_to_card(state.outbound_itinerary, 0, None, currency)
-    card["price"] = None
+    return_prices = [c["price"] for c in return_flight_cards if c["price"] is not None]
+    card["price"] = min(return_prices) if return_prices else None
     return card
+
+
+def build_outbound_option_cards(state: SessionState) -> list[dict]:
+    """Structured JSON for the round-trip outbound-leg CHOICE cards - shown
+    while the user hasn't picked one yet (see select_outbound_flight).
+
+    Not independently priced (Google doesn't price a lone outbound leg -
+    same reasoning as build_outbound_card) or bookable, so price/booking
+    fields are always null. Unlike build_outbound_card's single placeholder
+    index, each card here keeps its real option number (1, 2, 3, ...) -
+    that's exactly what select_outbound_flight expects back. Returns []
+    once a pick has been made (state.outbound_options is cleared then) or
+    for a one-way search.
+    """
+    currency = (state.outbound_search_params or {}).get("currency", "INR")
+    cards = []
+    for index, itinerary in sorted(state.outbound_options.items()):
+        card = _itinerary_to_card(itinerary, index, None, currency)
+        card["price"] = None
+        cards.append(card)
+    return cards
