@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import type { FormEvent, KeyboardEvent } from "react"
 import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
-import { IndianRupee, Plane, Repeat, Send, TrendingDown } from "lucide-react"
+import { IndianRupee, Plane, Repeat, Send, SlidersHorizontal, TrendingDown } from "lucide-react"
 
 import { FlightCard } from "@/components/FlightCard"
 import { Button } from "@/components/ui/button"
@@ -68,6 +68,14 @@ const PROMPT_SUGGESTIONS = [
   { icon: TrendingDown, text: "Cheapest flights from Delhi to Bangkok next week" },
   { icon: IndianRupee, text: "Flights from San Francisco to Tokyo under ₹80,000" },
 ]
+
+// Exact text the agent is instructed (see backend/agent.py) to recognize as
+// an explicit, unambiguous request to apply the user's saved preferences to
+// THIS search - preferences are never applied automatically, only on a
+// request like this one. Appended to the draft (not sent on its own) so the
+// user still sees and sends it themselves, same as picking an outbound
+// option appends to the message rather than firing a hidden side-channel.
+const APPLY_PREFERENCES_PHRASE = "Apply my saved preferences to this search."
 
 interface ChatPanelProps {
   /** The chat to resume/append to, or null to start a brand-new one (the
@@ -241,6 +249,20 @@ export function ChatPanel({ chatId, onRouteUpdate, onChatMeta }: ChatPanelProps)
     sendMessage(`Use outbound option ${optionIndex} for this round trip.`)
   }
 
+  // Toggles APPLY_PREFERENCES_PHRASE on the end of the current draft rather
+  // than sending anything immediately - the user still reviews and sends
+  // it themselves. Clicking again while it's already appended removes it,
+  // so the button doubles as a visible on/off indicator for this message.
+  function toggleApplyPreferences() {
+    setInput((prev) => {
+      const trimmed = prev.trimEnd()
+      if (trimmed === APPLY_PREFERENCES_PHRASE || trimmed.endsWith(` ${APPLY_PREFERENCES_PHRASE}`)) {
+        return trimmed.slice(0, -APPLY_PREFERENCES_PHRASE.length).trimEnd()
+      }
+      return trimmed ? `${trimmed} ${APPLY_PREFERENCES_PHRASE}` : trimmed
+    })
+  }
+
   // Belt-and-braces: explicitly submit on Enter rather than relying on the
   // browser's implicit form submission (which some environments don't
   // trigger reliably for a single-input form).
@@ -253,6 +275,13 @@ export function ChatPanel({ chatId, onRouteUpdate, onChatMeta }: ChatPanelProps)
       formRef.current?.requestSubmit()
     }
   }
+
+  // Drives both the button's visibility (only while there's a draft to
+  // attach the phrase to) and its pressed/active look (whether it's
+  // currently appended) - purely a UI read of `input`, no separate state.
+  const trimmedInput = input.trim()
+  const preferencesApplied =
+    trimmedInput === APPLY_PREFERENCES_PHRASE || trimmedInput.endsWith(` ${APPLY_PREFERENCES_PHRASE}`)
 
   return (
     <div className="flex h-full flex-col">
@@ -378,6 +407,26 @@ export function ChatPanel({ chatId, onRouteUpdate, onChatMeta }: ChatPanelProps)
           </div>
         )}
       </div>
+
+      {/* Only while there's a draft to attach the phrase to - preferences
+          are never applied automatically (see backend/agent.py), so this
+          is the one deliberate opt-in per message, not a standing toggle. */}
+      {trimmedInput && (
+        <div className="mx-4 mb-2 flex justify-start sm:mx-8">
+          <button
+            type="button"
+            onClick={toggleApplyPreferences}
+            className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium outline-none transition focus-visible:ring-3 focus-visible:ring-ring/50 ${
+              preferencesApplied
+                ? "border-primary/30 bg-primary/10 text-primary"
+                : "border-border bg-card text-muted-foreground hover:border-primary/50 hover:text-foreground"
+            }`}
+          >
+            <SlidersHorizontal className="h-3 w-3" />
+            {preferencesApplied ? "Preferences will be applied" : "Apply my preferences"}
+          </button>
+        </div>
+      )}
 
       <form
         ref={formRef}

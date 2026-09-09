@@ -114,8 +114,9 @@ export function PreferencesDialog({ open, onOpenChange }: { open: boolean; onOpe
           <DialogHeader>
             <DialogTitle>Travel preferences</DialogTitle>
             <DialogDescription>
-              Applied to every search automatically. FlyScout can also pick these up directly from
-              chat - try saying "I only like non-stop flights."
+              Never applied automatically - use the "Apply my preferences" button above the message
+              box (or just ask) to use these for a search. FlyScout can also save new ones directly
+              from chat - try saying "I only like non-stop flights."
             </DialogDescription>
           </DialogHeader>
 

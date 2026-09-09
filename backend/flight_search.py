@@ -158,11 +158,12 @@ async def search_flights(
     Always resolve place names to IATA codes with lookup_airport_code first
     - this tool needs real 3-letter codes, not free-text city/airport names.
 
-    max_stops/preferred_airlines/avoided_airlines/max_price/travel_class
-    all fall back to the user's SAVED preferences (see save_preference) when
-    omitted here - only pass one explicitly when the user is overriding
-    their usual preference for THIS search specifically, or has no saved
-    preference for it yet and just stated one for this search alone.
+    max_stops/preferred_airlines/avoided_airlines/max_price/travel_class are
+    NEVER applied automatically from the user's saved preferences (see
+    save_preference) - only pass one when the user has explicitly asked you
+    to apply it for THIS search (see the "Applying saved preferences"
+    instructions elsewhere in your system prompt for exactly when that is).
+    Otherwise omit them and search plainly on just what the user stated.
 
     Args:
         origin_iata: 3-letter IATA departure airport or city code (e.g. "SFO", "NYC").
@@ -171,16 +172,15 @@ async def search_flights(
         return_date: Return date as YYYY-MM-DD for a round trip. Omit entirely for one-way.
         adults: Number of adult passengers (default 1).
         travel_class: One of "economy", "premium_economy", "business", "first".
-            Omit to use the saved preference, defaulting to "economy" if there isn't one.
+            Defaults to "economy" if omitted.
         max_stops: 1 = nonstop only, 2 = 1 stop or fewer, 3 = 2 stops or
-            fewer. Omit to use the saved preference (if any) or allow any number of stops.
+            fewer. Omit to allow any number of stops.
         preferred_airlines: IATA codes or alliance names (STAR_ALLIANCE,
-            SKYTEAM, ONEWORLD) to restrict results to. Omit to use the saved preference.
-        avoided_airlines: Same format - airlines/alliances to exclude. Omit
-            to use the saved preference. Can't be combined with
-            preferred_airlines in the same search - if both would apply,
-            preferred_airlines (the more specific ask) wins.
-        max_price: Maximum ticket price. Omit to use the saved preference (if any) or leave unlimited.
+            SKYTEAM, ONEWORLD) to restrict results to.
+        avoided_airlines: Same format - airlines/alliances to exclude.
+            Can't be combined with preferred_airlines in the same search -
+            if both are given, preferred_airlines (the more specific ask) wins.
+        max_price: Maximum ticket price. Omit to leave unlimited.
         currency: 3-letter ISO currency code for prices (default "INR"). Only
             override this if the user explicitly asks for a different currency.
 
@@ -195,14 +195,7 @@ async def search_flights(
         their choice to search returns priced against it. Or a plain
         message if the search failed or found nothing.
     """
-    prefs = ctx.context.preferences
-    effective_cabin = travel_class or (prefs.preferred_cabin if prefs else None) or "economy"
-    effective_stops = max_stops if max_stops is not None else (prefs.max_stops if prefs else None)
-    effective_preferred = preferred_airlines if preferred_airlines is not None else (prefs.preferred_airlines if prefs else None)
-    effective_avoided = avoided_airlines if avoided_airlines is not None else (prefs.avoided_airlines if prefs else None)
-    effective_max_price = max_price if max_price is not None else (prefs.max_price if prefs else None)
-
-    travel_class_code = _TRAVEL_CLASS.get(effective_cabin.lower().replace(" ", "_"), 1)
+    travel_class_code = _TRAVEL_CLASS.get((travel_class or "economy").lower().replace(" ", "_"), 1)
     is_round_trip = bool(return_date)
     origin = origin_iata.upper()
     destination = destination_iata.upper()
@@ -221,17 +214,17 @@ async def search_flights(
     }
     if is_round_trip:
         params["return_date"] = return_date
-    if effective_stops:
-        params["stops"] = effective_stops
-    if effective_max_price:
-        params["max_price"] = effective_max_price
+    if max_stops:
+        params["stops"] = max_stops
+    if max_price:
+        params["max_price"] = max_price
     # SerpAPI rejects include_airlines and exclude_airlines together in one
-    # request - if both would apply (e.g. a saved "avoid X" plus a saved
-    # "prefer Y"), the more specific ask (an explicit allow-list) wins.
-    if effective_preferred:
-        params["include_airlines"] = ",".join(effective_preferred)
-    elif effective_avoided:
-        params["exclude_airlines"] = ",".join(effective_avoided)
+    # request - if the model somehow passed both, the more specific ask
+    # (an explicit allow-list) wins.
+    if preferred_airlines:
+        params["include_airlines"] = ",".join(preferred_airlines)
+    elif avoided_airlines:
+        params["exclude_airlines"] = ",".join(avoided_airlines)
 
     try:
         outbound = await _run_search(params)
