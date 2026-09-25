@@ -17,9 +17,11 @@ engine actually supports (verified against its docs - see flight_search.py):
   max_price all map to real search parameters search_flights sends.
 - notes: everything else (seat type, meal preference, ...) has NO
   representation in Google Flights' search API at all - that's chosen on
-  the airline's own site during checkout, the same boundary
-  get_booking_link already respects. Stored as a plain reminder for the
-  model to mention at the right moment, never used to filter anything.
+  the vendor's own site during checkout (the airline itself, or whichever
+  other real seller the user picks - see flight_search.py's module
+  docstring), the same boundary get_booking_link and get_reseller_options
+  already respect. Stored as a plain reminder for the model to mention at
+  the right moment, never used to filter anything.
 """
 
 from __future__ import annotations

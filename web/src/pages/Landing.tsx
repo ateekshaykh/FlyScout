@@ -21,8 +21,9 @@ const FEATURES = [
   },
   {
     icon: ShieldCheck,
-    title: "Book on the airline",
-    description: "Click through to the airline's own site to finish - FlyScout never touches your payment.",
+    title: "Book with the real seller",
+    description:
+      "Click through to that seller's own site to finish - the airline itself, or whichever real option is cheapest - FlyScout never touches your payment.",
   },
 ]
 

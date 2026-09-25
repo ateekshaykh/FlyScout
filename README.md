@@ -2,7 +2,7 @@
 
 An AI flight-search assistant: chat naturally about a trip, get real Google
 Flights results back as rich cards (airline logos, times, live prices),
-click through to book on the airline's own site. Built on the
+click through to book on the real seller's own site. Built on the
 [OpenAI Agents SDK](https://openai.github.io/openai-agents-python/).
 
 - **`backend/`** — FastAPI, API-only (JWT auth + one WebSocket for chat).
