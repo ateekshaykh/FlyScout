@@ -8,12 +8,38 @@ import { FlightCard } from "@/components/FlightCard"
 import { Button } from "@/components/ui/button"
 import { API_BASE_URL, getChatMessages, type StoredChatMessage } from "@/lib/api"
 import { useAuth } from "@/lib/auth"
-import { deriveRoute, findCheapestIndex, findFastestIndex, formatPrice, type FlightCardData, type RouteInfo } from "@/lib/flights"
+import {
+  airlineDotColor,
+  deriveRoute,
+  findCheapestIndex,
+  findFastestIndex,
+  formatPrice,
+  type FlightCardData,
+  type RouteInfo,
+} from "@/lib/flights"
 
 interface ResellerOption {
   book_with: string
   price: number
   url: string
+  // SerpAPI reuses the same field for both: the operating airline's own
+  // logo, or (for an OTA/partner seller) that seller's own brand logo -
+  // see backend/flight_search.py's get_reseller_options. null falls back
+  // to a plain colored dot, same treatment as a missing airline logo.
+  logo: string | null
+}
+
+/** Same img-with-fallback-dot treatment FlightCard's AirlineBadge uses,
+ * just generalized to any seller name (airline or OTA) rather than only
+ * an airline - a broken/missing logo should never break the row layout. */
+function SellerLogo({ name, logoUrl }: { name: string; logoUrl: string | null }) {
+  const [failed, setFailed] = useState(false)
+
+  if (logoUrl && !failed) {
+    return <img src={logoUrl} alt={name} className="h-6 w-auto max-w-16 shrink-0 object-contain" onError={() => setFailed(true)} />
+  }
+
+  return <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${airlineDotColor(name)}`} aria-hidden="true" />
 }
 
 type ChatItem =
@@ -429,9 +455,12 @@ export function ChatPanel({ chatId, onRouteUpdate, onChatMeta }: ChatPanelProps)
                       href={seller.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm outline-none transition hover:bg-muted focus-visible:bg-muted"
+                      className="flex items-center justify-between gap-3 px-4 py-3 text-sm outline-none transition hover:bg-muted focus-visible:bg-muted"
                     >
-                      <span className="truncate text-foreground">{seller.book_with}</span>
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <SellerLogo name={seller.book_with} logoUrl={seller.logo} />
+                        <span className="truncate text-foreground">{seller.book_with}</span>
+                      </span>
                       <span className="shrink-0 font-semibold tabular-nums text-foreground">
                         {formatPrice(seller.price, item.currency)}
                       </span>

@@ -653,7 +653,17 @@ async def get_reseller_options(ctx: RunContextWrapper[SessionState], itinerary_n
 
     resolved_urls = await asyncio.gather(*(_resolve_redirect(o["booking_request"]) for o in top))
     sellers = [
-        {"book_with": offer.get("book_with", "the airline"), "price": offer["price"], "url": url}
+        {
+            "book_with": offer.get("book_with", "the airline"),
+            "price": offer["price"],
+            "url": url,
+            # SerpAPI reuses this field for both cases: the operating
+            # airline's own logo when offer["airline"] is true, or the
+            # OTA/partner's own brand logo otherwise (e.g.
+            # partner_logos/70px/CLEARTRIP.png) - verified live, a real
+            # per-seller logo either way, not just airline-only.
+            "logo": (offer.get("airline_logos") or [None])[0],
+        }
         for offer, url in zip(top, resolved_urls)
         if url
     ]
