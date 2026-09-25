@@ -1,12 +1,13 @@
 import { useState } from "react"
 import type { FormEvent } from "react"
 import { Link, useNavigate } from "react-router-dom"
-import { ArrowRight, Lock, Mail, User } from "lucide-react"
+import { ArrowRight, Mail, User } from "lucide-react"
 
 import { AuthLayout } from "@/components/AuthLayout"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { PasswordInput } from "@/components/ui/password-input"
 import { apiErrorMessage } from "@/lib/api"
 import { useAuth } from "@/lib/auth"
 import { useDocumentTitle } from "@/lib/useDocumentTitle"
@@ -83,20 +84,15 @@ export default function Register() {
           <Label htmlFor="password" className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
             Password
           </Label>
-          <div className="relative">
-            <Lock className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              id="password"
-              type="password"
-              autoComplete="new-password"
-              placeholder="At least 8 characters"
-              className="pl-9"
-              minLength={8}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-            />
-          </div>
+          <PasswordInput
+            id="password"
+            autoComplete="new-password"
+            placeholder="At least 8 characters"
+            minLength={8}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+          />
         </div>
 
         {error && (
