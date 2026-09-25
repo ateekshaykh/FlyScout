@@ -205,4 +205,8 @@ async def save_preference(
     }
     updated = await preference_store.merge(ctx.context.user_id, **changes)
     ctx.context.preferences = updated  # this connection sees the new value immediately, no reconnect needed
-    return "Saved - I'll apply that to future searches automatically."
+    # Deliberately NOT "applied automatically" - saving it is automatic,
+    # USING it on a search never is (see agent.py's instructions). This is
+    # only the raw tool result the model sees, not what it necessarily says
+    # back - but it shouldn't itself suggest the wrong behavior.
+    return "Saved - it'll be available next time, applied only when you explicitly ask for it."

@@ -26,6 +26,24 @@ click through to book on the real seller's own site. Built on the
   attached to; reopening an old chat shows you what happened, but a new
   message there always triggers a real re-search rather than answering
   from (possibly stale) memory.
+- **Preferences** ([backend/preferences.py](backend/preferences.py), [backend/preferences_routes.py](backend/preferences_routes.py)):
+  durable per-user settings - max stops, cabin class, preferred/avoided
+  airlines, a budget ceiling, plus freeform notes for anything Google
+  Flights has no filter for (seat type, meal preference, ...) - backed by
+  a one-row-per-user `user_preferences` table. **Unlike chat history
+  above, this IS safe to read back into the agent's own context** every
+  connection: a preference like "prefers non-stop" doesn't go stale the
+  way a price or booking token does. Two ways to change them:
+  conversationally (the `save_preference` tool, triggered by durable
+  language like "always"/"only"/"in general" - a partial merge, so
+  mentioning one preference never clears the others) or via the settings
+  dialog (`PUT /api/preferences`, always a full replace - the only way to
+  actually clear a preference back to "none"). Either way, they're
+  **never applied to a search automatically** - `search_flights` only
+  ever uses what's explicitly passed as an arg, and the agent is
+  instructed to apply a saved preference only when the user explicitly
+  asks (their own words, or the exact phrase sent by the "Apply my
+  preferences" button above the message box).
 - **Tools available to the agent**:
   - `lookup_airport_code` ([backend/airport_lookup.py](backend/airport_lookup.py)) — resolves free text
     ("New York", "JFK", "san fran") to a real IATA code from an in-memory
@@ -38,11 +56,16 @@ click through to book on the real seller's own site. Built on the
     serving stale semantic matches. Ambiguous names (e.g. "Santiago") come
     back as multiple candidates for the model to ask about, rather than
     guessing.
-  - `search_flights` / `select_outbound_flight` / `get_booking_link`
-    ([backend/flight_search.py](backend/flight_search.py)) — real flights via SerpAPI's Google
-    Flights engine, one-way and round-trip. Booking links resolve to the
-    *actual* vendor's own booking page (via a server-side redirect-resolution
-    step); nothing here ever processes a payment or completes a purchase.
+  - `search_flights` / `select_outbound_flight` / `get_booking_link` /
+    `get_reseller_options` ([backend/flight_search.py](backend/flight_search.py)) — real flights via
+    SerpAPI's Google Flights engine, one-way and round-trip. Booking links
+    resolve to the *actual* vendor's own booking page (via a server-side
+    redirect-resolution step); nothing here ever processes a payment or
+    completes a purchase.
+  - `save_preference` ([backend/preferences.py](backend/preferences.py)) — saves a DURABLE travel
+    preference the user just stated in chat (a partial merge - only the
+    field(s) actually mentioned). Never applied to a search automatically;
+    see "Preferences" above for when it is.
 - **No flight listing goes through the model's text response.** Times,
   prices, and booking links are sent to the frontend as structured card
   data over the WebSocket (a `{"type": "flights", ...}` message); the model
@@ -58,6 +81,19 @@ click through to book on the real seller's own site. Built on the
   choice. Showing the outbound choices costs nothing extra (they're already
   in `search_flights`'s own response); only the user's actual pick costs a
   further SerpAPI call.
+- **Compare sellers**: SerpAPI's `booking_options` response for one
+  itinerary is a LIST, not a single offer - the exact same flight is often
+  bookable through the airline itself AND several real OTAs, at different
+  prices, and NOT sorted by price. `search_flights`/`select_outbound_flight`
+  already fetch this list (once per shown itinerary) to resolve each card's
+  own link, and now pick the genuinely cheapest offer for it rather than
+  just the first one SerpAPI listed. `get_reseller_options` shows the rest,
+  cheapest first, each with its own real logo (also already in that same
+  response) - triggered by the "Compare sellers" button on every card, costs
+  **zero extra SerpAPI calls** (the data's already fetched; only real
+  redirect-link resolution against Google's own click-redirector happens on
+  demand, capped at the cheapest `_MAX_RESELLERS` so a 20-seller flight
+  doesn't mean 20 redirect requests for one click).
 - **Auth**: real JWT auth against a Postgres `users` table (bcrypt-hashed
   passwords) - see [backend/auth.py](backend/auth.py), [backend/auth_routes.py](backend/auth_routes.py), [backend/users.py](backend/users.py).
 - **Tracing** ([backend/tracing.py](backend/tracing.py)): optional Langfuse tracing via
@@ -77,6 +113,9 @@ click through to book on the real seller's own site. Built on the
   (`select_outbound_flight`) costs up to 6 more (1 return search + up to 5
   booking-link resolutions) - so it's the same total shape as a one-way
   search, just deferred until the user actually picks an outbound.
+  Clicking "Compare sellers" on any card (`get_reseller_options`) costs
+  **nothing extra** against this quota - see "Compare sellers" under
+  Architecture.
 - **Docker** — for local Postgres ([docker-compose.yml](docker-compose.yml) at the project root); optionally the backend and frontend too, see "run everything in Docker" below.
 - **Node.js** — for the `web/` frontend (unless you're running it via Docker instead).
 - **Langfuse account** (optional) — free at [cloud.langfuse.com](https://cloud.langfuse.com). Skip it
@@ -196,11 +235,14 @@ backend/
   users.py           Postgres-backed user accounts (bcrypt)
   chats.py           Postgres-backed chat history (display-only - see Architecture)
   chats_routes.py    /api/chats, /api/chats/{id}/messages
+  preferences.py     save_preference tool, Preferences/PreferenceStore (see Architecture)
+  preferences_routes.py /api/preferences (GET, PUT) - the settings-dialog side
   airport_data.py    shared CSV loader (data/airports.csv)
   airport_lookup.py  IATA/city code lookup tool - in-memory + semantic search
-  flight_search.py   search_flights / select_outbound_flight / get_booking_link tools, flight-card builders
+  flight_search.py   search_flights / select_outbound_flight / get_booking_link /
+                     get_reseller_options tools, flight-card builders
   tracing.py         optional Langfuse wiring
-  schema.sql         users, chats, chat_messages tables
+  schema.sql         users, chats, chat_messages, user_preferences tables
   data/airports.csv           source airport/city data
   data/airport_index.npz      generated embeddings index (gitignored)
   scripts/build_airport_index.py   CSV -> embeddings index builder - re-run whenever
@@ -209,7 +251,7 @@ backend/
                                     explicit message telling you to re-run this
 web/
   src/pages/         Landing, Login, Register, Dashboard
-  src/components/     Sidebar, ChatPanel, FlightCard, auth dialog, shadcn/ui primitives
+  src/components/     Sidebar, ChatPanel, FlightCard, PreferencesDialog, auth dialog, shadcn/ui primitives
   src/lib/           api client, auth context, flight-card formatting helpers
   Dockerfile         build the Vite app, serve it via nginx
   nginx.conf         SPA fallback (routes like /login -> index.html)
