@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom"
-import { ArrowRight, MessageCircle, Repeat, ShieldCheck, SlidersHorizontal, Sparkles, Tags, TrendingDown } from "lucide-react"
+import { ArrowRight, MessageCircle, Repeat, ShieldCheck, SlidersHorizontal, Sparkles, Tags, TrendingDown, Zap } from "lucide-react"
 
 import { BrandLogo } from "@/components/BrandLogo"
 import { ThemeToggle } from "@/components/ThemeToggle"
@@ -190,15 +190,26 @@ export default function Landing() {
               </div>
             </div>
 
-            {/* Illustrative return-flight mockup - fixed sample data, not a live search result. */}
+            {/* Illustrative return-flight mockup - fixed sample data, not a live search result.
+                Both badges shown together, matching FlightCard.tsx's real "flex flex-wrap"
+                treatment for when a flight happens to be both cheapest and fastest at once. */}
             <div className="flex flex-col gap-3 rounded-2xl border border-border bg-background p-4 text-left">
-              <Badge
-                variant="outline"
-                className="w-fit gap-1 border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-              >
-                <TrendingDown className="h-3 w-3" />
-                Cheapest
-              </Badge>
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge
+                  variant="outline"
+                  className="gap-1 border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                >
+                  <TrendingDown className="h-3 w-3" />
+                  Cheapest
+                </Badge>
+                <Badge
+                  variant="outline"
+                  className="gap-1 border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                >
+                  <Zap className="h-3 w-3" />
+                  Fastest
+                </Badge>
+              </div>
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex items-center gap-2 sm:w-28 sm:shrink-0">
                   <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-purple-500" />
