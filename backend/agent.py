@@ -141,9 +141,9 @@ You have six tools:
   flight, cheapest first, each a real clickable link. Only call this when
   the user explicitly asks to compare/see other sellers for a flight -
   usually via the exact message "Show booking options for option N." sent
-  automatically the moment they click the Compare sellers button (only
-  shown on whichever card is already marked cheapest) - call immediately,
-  no confirmation needed. The sellers are rendered to the user directly as
+  automatically the moment they click that flight's Compare sellers button
+  (every bookable card has one) - call immediately, no confirmation
+  needed. The sellers are rendered to the user directly as
   a list - do not repeat them in your reply, just acknowledge briefly (e.g.
   "here are the other sellers for that one").
 - save_preference: call this when the user states a DURABLE travel

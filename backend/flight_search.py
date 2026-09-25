@@ -37,10 +37,11 @@ popular international routes). It is also NOT sorted by price - the
 airline's own listing usually comes first regardless of whether it's
 actually cheapest. _resolve_booking_link (the eager, per-card link) picks
 the genuinely cheapest entry rather than the first; get_reseller_options
-lets the user see and pick from the rest, on demand, for whichever card is
-marked cheapest. Neither costs an extra SerpAPI call beyond the ONE
-booking_options request already made per shown itinerary - all of this
-data is already in that one response, previously just discarded past
+lets the user see and pick from the rest, on demand, for ANY shown
+itinerary - every card gets this, since each flight has its own
+independent set of sellers. Neither costs an extra SerpAPI call beyond
+the ONE booking_options request already made per shown itinerary - all of
+this data is already in that one response, previously just discarded past
 index 0.
 
 Nothing in this module returns a human-readable flight listing to the
@@ -616,11 +617,11 @@ async def get_reseller_options(ctx: RunContextWrapper[SessionState], itinerary_n
     sellers or booking sites for ONE flight already found by search_flights
     (or select_outbound_flight) - usually via the exact message "Show
     booking options for option N." sent automatically the moment they
-    click the Compare sellers button on that flight's card (only shown on
-    the flight already marked cheapest) - call immediately, no confirmation
-    needed. Same numbering as get_booking_link. Costs nothing extra against
-    the search budget - this data was already fetched when that flight was
-    first shown, just not all of it resolved to real links yet.
+    click that flight's Compare sellers button (every bookable card has
+    one) - call immediately, no confirmation needed. Same numbering as
+    get_booking_link. Costs nothing extra against the search budget - this
+    data was already fetched when that flight was first shown, just not
+    all of it resolved to real links yet.
 
     Args:
         itinerary_number: The number (1, 2, 3, ...) of the option to show

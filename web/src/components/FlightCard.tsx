@@ -59,11 +59,13 @@ interface FlightCardProps {
    * trip's fare per leg (see backend/flight_search.py), so this is about
    * labeling the one real total honestly, not showing two separate prices. */
   roundTrip?: boolean
-  /** Only rendered when isCheapest is also true - a specific flight's own
-   * price is already the cheapest bookable one shown, cheapest is never
-   * shown per-card for every option, only the one flight actually marked
-   * cheapest (see ChatPanel's onShowResellers). Opens a list of the OTHER
-   * sellers (OTAs, the airline itself) offering this exact flight. */
+  /** Opens a list of the OTHER sellers (OTAs, the airline itself) offering
+   * this exact flight, cheapest first - available on every bookable card,
+   * not just the one marked cheapest, since each flight has its own
+   * independent set of sellers (see backend/flight_search.py's module
+   * docstring). Omitted entirely for "outbound-summary"/"outbound-option"
+   * cards - those aren't independently bookable yet, so there's no
+   * per-seller data to show. */
   onShowResellers?: () => void
 }
 
@@ -98,7 +100,7 @@ export function FlightCard({
         isNotBookable ? "border-dashed border-border bg-muted" : "border-border bg-card hover:shadow-md dark:hover:shadow-none"
       }`}
     >
-      {(isCheapest || isFastest) && (
+      {(isCheapest || isFastest || onShowResellers) && (
         <div className="flex flex-wrap items-center gap-2">
           {isCheapest && (
             <Badge
@@ -118,11 +120,10 @@ export function FlightCard({
               Fastest
             </Badge>
           )}
-          {/* Cheapest-only, not on every card - the exact same flight can be
-              booked through several different sellers at different prices
-              (see backend/flight_search.py's module docstring); this reveals
-              the rest for whichever one is already the cheapest option shown. */}
-          {isCheapest && onShowResellers && (
+          {/* Every bookable card gets this, not just the cheapest one - each
+              flight has its own independent set of sellers (see
+              backend/flight_search.py's module docstring) worth comparing. */}
+          {onShowResellers && (
             <button
               type="button"
               onClick={onShowResellers}

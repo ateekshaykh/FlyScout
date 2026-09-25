@@ -391,7 +391,7 @@ export function ChatPanel({ chatId, onRouteUpdate, onChatMeta }: ChatPanelProps)
                     isCheapest={i === cheapestIndex}
                     isFastest={i === fastestIndex}
                     roundTrip={isRoundTrip}
-                    onShowResellers={i === cheapestIndex ? () => handleShowResellers(f.index) : undefined}
+                    onShowResellers={() => handleShowResellers(f.index)}
                   />
                 ))}
               </div>
