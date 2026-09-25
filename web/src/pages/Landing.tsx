@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom"
-import { ArrowRight, MessageCircle, Repeat, ShieldCheck, SlidersHorizontal, Sparkles, TrendingDown } from "lucide-react"
+import { ArrowRight, MessageCircle, Repeat, ShieldCheck, SlidersHorizontal, Sparkles, Tags, TrendingDown } from "lucide-react"
 
 import { BrandLogo } from "@/components/BrandLogo"
 import { ThemeToggle } from "@/components/ThemeToggle"
@@ -27,6 +27,12 @@ const FEATURES = [
 ]
 
 const CAPABILITIES = [
+  {
+    icon: Tags,
+    title: "Every seller, compared",
+    description:
+      "See every seller offering the exact same flight, each with its own real price and logo - so the cheapest one is always obvious, never a guess.",
+  },
   {
     icon: Repeat,
     title: "Round trips, priced honestly",
@@ -94,17 +100,18 @@ export default function Landing() {
 
       {/* Capabilities - separate from the 3-step "how it works" flow above
           since these aren't steps everyone hits, they're what sets FlyScout
-          apart once you're actually using it for a real trip. */}
+          apart once you're actually using it for a real trip. Same flat
+          grid treatment as that section, not a special layout of its own. */}
       <section className="px-4 py-10 sm:py-14">
-        <div className="mx-auto max-w-3xl">
+        <div className="mx-auto max-w-5xl">
           <h2 className="text-center text-sm font-semibold tracking-widest text-primary uppercase">
             Built for real trips
           </h2>
           <p className="mx-auto mt-3 max-w-2xl text-center text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
-            Round trips and preferences, handled properly.
+            Round trips, preferences, and real price comparison, handled properly.
           </p>
 
-          <div className="mt-8 grid gap-10 sm:grid-cols-2 sm:gap-8">
+          <div className="mt-8 grid gap-10 sm:grid-cols-3 sm:gap-8">
             {CAPABILITIES.map((capability) => (
               <div key={capability.title} className="flex flex-col items-center text-center sm:items-start sm:text-left">
                 <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-[var(--brand-from)] to-[var(--brand-to)]">
