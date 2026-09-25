@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { TrendingDown, Zap } from "lucide-react"
+import { Tags, TrendingDown, Zap } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
 import { Button, buttonVariants } from "@/components/ui/button"
@@ -59,6 +59,12 @@ interface FlightCardProps {
    * trip's fare per leg (see backend/flight_search.py), so this is about
    * labeling the one real total honestly, not showing two separate prices. */
   roundTrip?: boolean
+  /** Only rendered when isCheapest is also true - a specific flight's own
+   * price is already the cheapest bookable one shown, cheapest is never
+   * shown per-card for every option, only the one flight actually marked
+   * cheapest (see ChatPanel's onShowResellers). Opens a list of the OTHER
+   * sellers (OTAs, the airline itself) offering this exact flight. */
+  onShowResellers?: () => void
 }
 
 export function FlightCard({
@@ -69,6 +75,7 @@ export function FlightCard({
   onSelect,
   disabled = false,
   roundTrip = false,
+  onShowResellers,
 }: FlightCardProps) {
   // Both share the dashed/muted "not independently priced or bookable yet"
   // styling - they differ only in the CTA area below (a plain note vs a
@@ -110,6 +117,20 @@ export function FlightCard({
               <Zap className="h-3 w-3" />
               Fastest
             </Badge>
+          )}
+          {/* Cheapest-only, not on every card - the exact same flight can be
+              booked through several different sellers at different prices
+              (see backend/flight_search.py's module docstring); this reveals
+              the rest for whichever one is already the cheapest option shown. */}
+          {isCheapest && onShowResellers && (
+            <button
+              type="button"
+              onClick={onShowResellers}
+              className="ml-auto flex items-center gap-1 rounded-full border border-border px-2.5 py-1 text-xs font-medium text-muted-foreground outline-none transition hover:border-primary/50 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+            >
+              <Tags className="h-3 w-3" />
+              Compare sellers
+            </button>
           )}
         </div>
       )}

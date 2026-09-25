@@ -130,11 +130,13 @@ async def _run_chat_loop(websocket: WebSocket, user: User, chat_id: str | None) 
 
             await _safe_append_message(chat_id, "user", text=user_text)
 
-            # search_flights/select_outbound_flight REPLACE these dicts (not
-            # mutate) each time they run - an identity change means this
-            # turn produced fresh results worth sending as structured cards.
+            # search_flights/select_outbound_flight/get_reseller_options
+            # REPLACE these dicts (not mutate) each time they run - an
+            # identity change means this turn produced fresh results worth
+            # sending as structured cards.
             itineraries_before = session_state.itineraries
             outbound_options_before = session_state.outbound_options
+            reseller_options_before = session_state.reseller_options
 
             result = Runner.run_streamed(agent, user_text, session=session, context=session_state)
 
@@ -165,6 +167,18 @@ async def _run_chat_loop(websocket: WebSocket, user: User, chat_id: str | None) 
                 }
                 await websocket.send_json({"type": "flights", **flights_payload})
                 await _safe_append_message(chat_id, "flights", payload=flights_payload)
+
+            if session_state.reseller_options is not reseller_options_before and session_state.reseller_options:
+                # Always exactly one entry - see SessionState.reseller_options'
+                # docstring (get_reseller_options assigns a fresh single-entry
+                # dict, never merges).
+                (index, sellers), = session_state.reseller_options.items()
+                currency = (session_state.search_params or session_state.outbound_search_params or {}).get(
+                    "currency", "INR"
+                )
+                reseller_payload = {"index": index, "currency": currency, "sellers": sellers}
+                await websocket.send_json({"type": "reseller_options", **reseller_payload})
+                await _safe_append_message(chat_id, "reseller_options", payload=reseller_payload)
 
             await websocket.send_json({"type": "done"})
     except WebSocketDisconnect:

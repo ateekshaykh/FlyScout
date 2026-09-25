@@ -8,7 +8,13 @@ import { FlightCard } from "@/components/FlightCard"
 import { Button } from "@/components/ui/button"
 import { API_BASE_URL, getChatMessages, type StoredChatMessage } from "@/lib/api"
 import { useAuth } from "@/lib/auth"
-import { deriveRoute, findCheapestIndex, findFastestIndex, type FlightCardData, type RouteInfo } from "@/lib/flights"
+import { deriveRoute, findCheapestIndex, findFastestIndex, formatPrice, type FlightCardData, type RouteInfo } from "@/lib/flights"
+
+interface ResellerOption {
+  book_with: string
+  price: number
+  url: string
+}
 
 type ChatItem =
   | { kind: "user"; id: string; text: string }
@@ -18,6 +24,9 @@ type ChatItem =
   // FlightCard's "outbound-option" variant and select_outbound_flight
   // (backend/flight_search.py).
   | { kind: "outbound-options"; id: string; options: FlightCardData[] }
+  // The other sellers for ONE specific flight (see FlightCard's "Compare
+  // sellers" button and get_reseller_options), cheapest first.
+  | { kind: "reseller-options"; id: string; index: number; currency: string; sellers: ResellerOption[] }
   | { kind: "notice"; id: string; text: string; tone: "system" | "error" }
 
 // chatId is read at connect-time (including on the auto-reconnect below), not
@@ -51,6 +60,16 @@ function storedMessageToChatItem(row: StoredChatMessage): ChatItem {
     case "outbound_options": {
       const payload = row.payload as { options: FlightCardData[] } | null
       return { kind: "outbound-options", id: uid(), options: payload?.options ?? [] }
+    }
+    case "reseller_options": {
+      const payload = row.payload as { index: number; currency: string; sellers: ResellerOption[] } | null
+      return {
+        kind: "reseller-options",
+        id: uid(),
+        index: payload?.index ?? 0,
+        currency: payload?.currency ?? "INR",
+        sellers: payload?.sellers ?? [],
+      }
     }
     case "notice":
       return { kind: "notice", id: uid(), text: row.text ?? "", tone: row.tone === "error" ? "error" : "system" }
@@ -169,6 +188,7 @@ export function ChatPanel({ chatId, onRouteUpdate, onChatMeta }: ChatPanelProps)
           | { type: "text"; text: string }
           | { type: "flights"; outbound: FlightCardData | null; flights: FlightCardData[] }
           | { type: "outbound_options"; options: FlightCardData[] }
+          | { type: "reseller_options"; index: number; currency: string; sellers: ResellerOption[] }
           | { type: "chat_meta"; chat_id: string; title: string }
           | { type: "done" }
           | { type: "error"; text: string }
@@ -196,6 +216,11 @@ export function ChatPanel({ chatId, onRouteUpdate, onChatMeta }: ChatPanelProps)
           onRouteUpdate?.(deriveRoute(data.flights, data.outbound))
         } else if (data.type === "outbound_options") {
           setItems((prev) => [...prev, { kind: "outbound-options", id: uid(), options: data.options }])
+        } else if (data.type === "reseller_options") {
+          setItems((prev) => [
+            ...prev,
+            { kind: "reseller-options", id: uid(), index: data.index, currency: data.currency, sellers: data.sellers },
+          ])
         } else if (data.type === "chat_meta") {
           chatIdRef.current = data.chat_id
           onChatMeta?.({ id: data.chat_id, title: data.title })
@@ -247,6 +272,14 @@ export function ChatPanel({ chatId, onRouteUpdate, onChatMeta }: ChatPanelProps)
   function handleSelectOutbound(itemId: string, optionIndex: number) {
     setResolvedOutboundGroups((prev) => new Set(prev).add(itemId))
     sendMessage(`Use outbound option ${optionIndex} for this round trip.`)
+  }
+
+  // Clicking "Compare sellers" on the cheapest flight card sends this exact,
+  // structured text - the agent is instructed to recognize it and call
+  // get_reseller_options immediately, no confirmation round-trip needed.
+  // Same pattern as handleSelectOutbound above.
+  function handleShowResellers(optionIndex: number) {
+    sendMessage(`Show booking options for option ${optionIndex}.`)
   }
 
   // Toggles APPLY_PREFERENCES_PHRASE on the end of the current draft rather
@@ -358,6 +391,7 @@ export function ChatPanel({ chatId, onRouteUpdate, onChatMeta }: ChatPanelProps)
                     isCheapest={i === cheapestIndex}
                     isFastest={i === fastestIndex}
                     roundTrip={isRoundTrip}
+                    onShowResellers={i === cheapestIndex ? () => handleShowResellers(f.index) : undefined}
                   />
                 ))}
               </div>
@@ -379,6 +413,31 @@ export function ChatPanel({ chatId, onRouteUpdate, onChatMeta }: ChatPanelProps)
                     onSelect={() => handleSelectOutbound(item.id, f.index)}
                   />
                 ))}
+              </div>
+            )
+          }
+          if (item.kind === "reseller-options") {
+            return (
+              <div key={item.id} className="overflow-hidden rounded-2xl border border-border bg-card">
+                <p className="border-b border-border px-4 py-2.5 text-xs font-medium text-muted-foreground">
+                  Sellers for this flight, cheapest first:
+                </p>
+                <div className="divide-y divide-border">
+                  {item.sellers.map((seller, i) => (
+                    <a
+                      key={`${seller.book_with}-${i}`}
+                      href={seller.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm outline-none transition hover:bg-muted focus-visible:bg-muted"
+                    >
+                      <span className="truncate text-foreground">{seller.book_with}</span>
+                      <span className="shrink-0 font-semibold tabular-nums text-foreground">
+                        {formatPrice(seller.price, item.currency)}
+                      </span>
+                    </a>
+                  ))}
+                </div>
               </div>
             )
           }

@@ -28,6 +28,21 @@ page (verified live - e.g. a goindigo.in URL) - we resolve that and hand
 the clean final URL to the user. Neither tool ever completes a purchase;
 they only get the user to the vendor's own page to do that themselves.
 
+IMPORTANT (verified live, not documented by SerpAPI itself): a single
+booking_options response is a LIST, not one offer - the exact same flight
+is often bookable through the airline itself AND several OTAs (Cleartrip,
+MakeMyTrip, Expedia, Kiwi.com, ...) at DIFFERENT prices, anywhere from 1
+entry (budget domestic carriers, typically) up to 20+ (seen live on
+popular international routes). It is also NOT sorted by price - the
+airline's own listing usually comes first regardless of whether it's
+actually cheapest. _resolve_booking_link (the eager, per-card link) picks
+the genuinely cheapest entry rather than the first; get_reseller_options
+lets the user see and pick from the rest, on demand, for whichever card is
+marked cheapest. Neither costs an extra SerpAPI call beyond the ONE
+booking_options request already made per shown itinerary - all of this
+data is already in that one response, previously just discarded past
+index 0.
+
 Nothing in this module returns a human-readable flight listing to the
 model - search_flights returns a short summary only. All the detail (times,
 prices, booking links) goes out over the WebSocket as structured card data
@@ -68,6 +83,15 @@ _CURRENCY_TO_GL = {"INR": "in", "USD": "us", "EUR": "de", "GBP": "gb", "JPY": "j
 # search - one-way outbound options, or round-trip return options.
 _DISPLAY_LIMIT = 5
 
+# Cap on how many sellers get_reseller_options actually resolves real
+# redirect links for. A single itinerary can have 15-20+ entries in its raw
+# booking_options list (verified live - see the module docstring below) -
+# resolving every one would mean that many extra redirect POSTs for one
+# button click. Prices for ALL of them are already known for free (same
+# response), so this sorts by price FIRST and only spends redirect POSTs on
+# the cheapest few - the ones actually worth showing.
+_MAX_RESELLERS = 6
+
 
 def _currency_symbol(currency: str) -> str:
     return _CURRENCY_SYMBOLS.get(currency.upper(), currency.upper() + " ")
@@ -107,6 +131,20 @@ class SessionState:
     # keyed the same as itineraries - lets the websocket layer build
     # structured flight-card data without a second SerpAPI round trip.
     bookings: dict[int, dict | None] = field(default_factory=dict)
+    # The RAW booking_options list SerpAPI returned for each itinerary
+    # (unresolved redirect links, every seller, not just the cheapest one
+    # bookings above already resolved) - keyed the same as itineraries.
+    # Already fetched as a side effect of resolving `bookings`, so
+    # get_reseller_options can serve from this with zero extra SerpAPI
+    # calls, only resolving real redirect links for whichever cheapest few
+    # the user actually asks to see.
+    raw_booking_options: dict[int, list[dict]] = field(default_factory=dict)
+    # Populated by get_reseller_options: {itinerary_number: [sellers...]},
+    # cheapest first, each with a real resolved redirect url. Always a
+    # FRESH single-entry dict (never merged/mutated) - same "assign, don't
+    # mutate" convention as itineraries/outbound_options, so main.py's
+    # identity check (`is not`) reliably detects a new call.
+    reseller_options: dict[int, list[dict]] = field(default_factory=dict)
     # Round-trip only: the CHOSEN outbound leg, shown as an informational
     # (non-bookable - its price is bundled into the return options' price)
     # card above the return options. None for one-way searches, or before a
@@ -261,13 +299,20 @@ async def search_flights(
         # this one-way search supersedes it.
         ctx.context.outbound_options = {}
         ctx.context.outbound_search_params = None
+        # A fresh search invalidates any reseller list shown for a PREVIOUS
+        # search's cards - the numbering means something different now.
+        ctx.context.reseller_options = {}
 
         # Resolve a booking link for every displayed option up front, in
         # parallel, so they show up right next to each flight instead of
         # requiring a separate get_booking_link call per option. This costs
-        # one extra SerpAPI call per shown option (up to 5) on every search.
-        bookings = await asyncio.gather(*(_resolve_booking_link(item, params) for item in shown))
-        ctx.context.bookings = dict(enumerate(bookings, start=1))
+        # one extra SerpAPI call per shown option (up to 5) on every search -
+        # the SAME call also hands back every OTHER seller for that
+        # itinerary (raw_booking_options), for get_reseller_options to use
+        # later at no further SerpAPI cost.
+        resolved = await asyncio.gather(*(_resolve_booking_link(item, params) for item in shown))
+        ctx.context.bookings = {i: booking for i, (booking, _) in enumerate(resolved, start=1)}
+        ctx.context.raw_booking_options = {i: raw for i, (_, raw) in enumerate(resolved, start=1)}
 
         # Deliberately NOT returning the per-flight listing here - the
         # frontend renders these as cards from ctx.context independently of
@@ -298,6 +343,8 @@ async def search_flights(
     # get_booking_link call against the wrong itineraries.
     ctx.context.itineraries = {}
     ctx.context.bookings = {}
+    ctx.context.raw_booking_options = {}
+    ctx.context.reseller_options = {}
     ctx.context.outbound_itinerary = None
     ctx.context.search_params = None
 
@@ -371,9 +418,13 @@ async def select_outbound_flight(ctx: RunContextWrapper[SessionState], option_nu
     # option number from before this pick can't be reused by mistake.
     ctx.context.outbound_options = {}
     ctx.context.outbound_search_params = None
+    # A fresh set of return options invalidates any reseller list shown for
+    # a PREVIOUS set's cards - the numbering means something different now.
+    ctx.context.reseller_options = {}
 
-    bookings = await asyncio.gather(*(_resolve_booking_link(item, params) for item in shown))
-    ctx.context.bookings = dict(enumerate(bookings, start=1))
+    resolved = await asyncio.gather(*(_resolve_booking_link(item, params) for item in shown))
+    ctx.context.bookings = {i: booking for i, (booking, _) in enumerate(resolved, start=1)}
+    ctx.context.raw_booking_options = {i: raw for i, (_, raw) in enumerate(resolved, start=1)}
 
     currency = params.get("currency", "INR")
     prices = [item.get("price") for item in shown if item.get("price") is not None]
@@ -427,37 +478,23 @@ def _extract_redirect_url(response: httpx.Response) -> str | None:
     return None
 
 
-async def _resolve_booking_link(itinerary: dict, search_params: dict) -> dict | None:
-    """Resolve one itinerary's booking_token to a real vendor URL.
+def _extract_offer(option: dict) -> dict | None:
+    """Pulls the actual {book_with, price, booking_request, ...} offer out
+    of one raw booking_options entry.
 
-    Returns {"url", "book_with", "price"}, or None on ANY failure (missing
-    token, SerpAPI error, no offer, no redirect found) - every failure path
-    is swallowed here. Used both to build links inline during search_flights
-    (where a hole just means that one option has no link) and by
-    get_booking_link (which turns a None into a user-facing explanation).
+    "together" = single vendor sells both directions as one ticket (the
+    normal one-way case here). Falls back to "departing" defensively in
+    case SerpAPI ever splits a one-way result into separate legs.
     """
-    token = itinerary.get("booking_token")
-    if not token:
-        return None
+    return option.get("together") or option.get("departing")
 
-    try:
-        booking_result = await _run_search({**search_params, "booking_token": token})
-    except (serpapi.SerpApiError, RuntimeError) as e:
-        logger.warning("SerpAPI booking_options error: %s", e)
-        return None
 
-    options = booking_result.get("booking_options") or []
-    if not options:
-        return None
-
-    # "together" = single vendor sells both directions as one ticket (the
-    # normal one-way case here). Fall back to "departing" defensively in
-    # case SerpAPI ever splits a one-way result into separate legs.
-    offer = options[0].get("together") or options[0].get("departing")
-    if not offer or not offer.get("booking_request"):
-        return None
-
-    booking_request = offer["booking_request"]
+async def _resolve_redirect(booking_request: dict) -> str | None:
+    """POSTs one offer's booking_request to Google's own click-redirector
+    and returns the REAL vendor URL it redirects to, or None on any
+    failure. Not a SerpAPI call - a plain request to google.com/travel/clk/f
+    - so resolving several of these costs nothing against SerpAPI quota,
+    only extra latency."""
     try:
         async with httpx.AsyncClient(follow_redirects=False, timeout=15) as http_client:
             response = await http_client.post(
@@ -468,12 +505,56 @@ async def _resolve_booking_link(itinerary: dict, search_params: dict) -> dict | 
     except httpx.HTTPError as e:
         logger.warning("Booking redirect POST failed: %s", e)
         return None
+    return _extract_redirect_url(response)
 
-    final_url = _extract_redirect_url(response)
+
+async def _resolve_booking_link(itinerary: dict, search_params: dict) -> tuple[dict | None, list[dict]]:
+    """Resolve one itinerary's booking_token to its cheapest real vendor URL.
+
+    Returns (link, raw_options):
+    - link: {"url", "book_with", "price"} for the CHEAPEST resolvable
+      offer (NOT necessarily the first one SerpAPI listed - see the module
+      docstring, booking_options isn't price-sorted), or None on ANY
+      failure (missing token, SerpAPI error, no offer, no redirect found).
+    - raw_options: the full, unresolved booking_options list exactly as
+      SerpAPI returned it (every seller, not just the cheapest) - stashed
+      by callers into SessionState.raw_booking_options so
+      get_reseller_options can serve the rest later without a second
+      SerpAPI call. Always [] when the SerpAPI call itself failed.
+
+    Used both to build links inline during search_flights/
+    select_outbound_flight (where a hole just means that one option has no
+    link) and by get_booking_link (which turns a None into a user-facing
+    explanation).
+    """
+    token = itinerary.get("booking_token")
+    if not token:
+        return None, []
+
+    try:
+        booking_result = await _run_search({**search_params, "booking_token": token})
+    except (serpapi.SerpApiError, RuntimeError) as e:
+        logger.warning("SerpAPI booking_options error: %s", e)
+        return None, []
+
+    options = booking_result.get("booking_options") or []
+    if not options:
+        return None, []
+
+    offers = [(opt, _extract_offer(opt)) for opt in options]
+    resolvable = [
+        (opt, offer) for opt, offer in offers if offer and offer.get("booking_request") and offer.get("price") is not None
+    ]
+    if not resolvable:
+        return None, options
+
+    _, cheapest_offer = min(resolvable, key=lambda pair: pair[1]["price"])
+    final_url = await _resolve_redirect(cheapest_offer["booking_request"])
     if not final_url:
-        return None
+        return None, options
 
-    return {"url": final_url, "book_with": offer.get("book_with", "the airline"), "price": offer.get("price")}
+    link = {"url": final_url, "book_with": cheapest_offer.get("book_with", "the airline"), "price": cheapest_offer["price"]}
+    return link, options
 
 
 @function_tool
@@ -507,7 +588,10 @@ async def get_booking_link(ctx: RunContextWrapper[SessionState], itinerary_numbe
             "and pick an option from the fresh results."
         )
 
-    resolved = await _resolve_booking_link(itinerary, ctx.context.search_params)
+    resolved, raw_options = await _resolve_booking_link(itinerary, ctx.context.search_params)
+    # Keep raw_booking_options in sync too, so a "compare sellers" click on
+    # this option after a retry still has fresh data to work from.
+    ctx.context.raw_booking_options[itinerary_number] = raw_options
     if not resolved:
         return "Couldn't generate a booking link for that option right now - please try again in a moment."
 
@@ -521,6 +605,70 @@ async def get_booking_link(ctx: RunContextWrapper[SessionState], itinerary_numbe
         f"Booking link for option {itinerary_number} - {resolved['book_with']}, {price_str}:\n{resolved['url']}\n\n"
         "This link takes the user to the vendor's own site to finish the booking - "
         "we don't process payments here."
+    )
+
+
+@function_tool
+async def get_reseller_options(ctx: RunContextWrapper[SessionState], itinerary_number: int) -> str:
+    """Show the different sellers offering one specific flight, cheapest first.
+
+    Only call this when the user explicitly asks to compare/see other
+    sellers or booking sites for ONE flight already found by search_flights
+    (or select_outbound_flight) - usually via the exact message "Show
+    booking options for option N." sent automatically the moment they
+    click the Compare sellers button on that flight's card (only shown on
+    the flight already marked cheapest) - call immediately, no confirmation
+    needed. Same numbering as get_booking_link. Costs nothing extra against
+    the search budget - this data was already fetched when that flight was
+    first shown, just not all of it resolved to real links yet.
+
+    Args:
+        itinerary_number: The number (1, 2, 3, ...) of the option to show
+            sellers for.
+
+    Returns:
+        A short summary for you to relay in one sentence - the sellers
+        themselves (name, price, real booking link) are shown to the user
+        directly as a clickable list, cheapest first. Do NOT list them
+        yourself. Or a plain explanation if none could be resolved.
+    """
+    raw_options = ctx.context.raw_booking_options.get(itinerary_number)
+    if not raw_options:
+        return (
+            "I don't have other sellers for that option anymore - please run search_flights "
+            "again and pick a fresh option."
+        )
+
+    offers = [_extract_offer(opt) for opt in raw_options]
+    resolvable = [o for o in offers if o and o.get("booking_request") and o.get("price") is not None]
+    if not resolvable:
+        return "Couldn't find any sellers for that option right now - please try again in a moment."
+
+    # Sorted by price FIRST (free - already known from the same response),
+    # THEN only the cheapest _MAX_RESELLERS actually get a redirect POST -
+    # see _MAX_RESELLERS' comment for why.
+    resolvable.sort(key=lambda o: o["price"])
+    top = resolvable[:_MAX_RESELLERS]
+
+    resolved_urls = await asyncio.gather(*(_resolve_redirect(o["booking_request"]) for o in top))
+    sellers = [
+        {"book_with": offer.get("book_with", "the airline"), "price": offer["price"], "url": url}
+        for offer, url in zip(top, resolved_urls)
+        if url
+    ]
+    if not sellers:
+        return "Couldn't resolve booking links for that option's sellers right now - please try again."
+
+    # A FRESH single-entry dict, not a merge - see the field's docstring in
+    # SessionState for why (main.py's identity check relies on this).
+    ctx.context.reseller_options = {itinerary_number: sellers}
+
+    currency = (ctx.context.search_params or ctx.context.outbound_search_params or {}).get("currency", "INR")
+    cheapest = sellers[0]
+    return (
+        f"Found {len(sellers)} seller(s) for option {itinerary_number}, cheapest is "
+        f"{cheapest['book_with']} at {_currency_symbol(currency)}{cheapest['price']}. These are shown "
+        "to the user directly as a clickable list - do not list them yourself."
     )
 
 

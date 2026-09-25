@@ -1,8 +1,9 @@
 """
 Builds the OpenAI Agents SDK `Agent` for this app: its instructions, model,
-and the five tools it's allowed to call (lookup_airport_code,
+and the six tools it's allowed to call (lookup_airport_code,
 search_flights, select_outbound_flight, get_booking_link,
-save_preference). Kept separate from main.py so the agent's own definition
+get_reseller_options, save_preference). Kept separate from main.py so the
+agent's own definition
 - what it's told to do, and what it can do - isn't tangled up with
 FastAPI/WebSocket plumbing. build_agent() takes the CALLING user's saved
 Preferences (preferences.py) so they can be interpolated into the
@@ -20,7 +21,7 @@ from datetime import datetime
 from agents import Agent
 
 from airport_lookup import lookup_airport_code
-from flight_search import get_booking_link, search_flights, select_outbound_flight
+from flight_search import get_booking_link, get_reseller_options, search_flights, select_outbound_flight
 from preferences import Preferences, save_preference
 
 MODEL = "gpt-4o-mini"
@@ -98,7 +99,7 @@ so just mention them at the natural moment (e.g. when handing off a
 booking link: "remember to pick a window seat at checkout"), never imply
 you searched or filtered by them.
 
-You have five tools:
+You have six tools:
 - lookup_airport_code: resolves a city/airport name or code to a real IATA
   code. ALWAYS call this for the origin and destination before searching
   flights - never guess or reuse a code from memory. If it reports several
@@ -135,6 +136,16 @@ You have five tools:
 - get_booking_link: retries getting a booking link for one option when
   search_flights's (or select_outbound_flight's) inline attempt didn't
   produce one, or after the user searches again.
+- get_reseller_options: shows the different sellers (airline itself, plus
+  any OTAs - Cleartrip, MakeMyTrip, Expedia, etc.) offering ONE specific
+  flight, cheapest first, each a real clickable link. Only call this when
+  the user explicitly asks to compare/see other sellers for a flight -
+  usually via the exact message "Show booking options for option N." sent
+  automatically the moment they click the Compare sellers button (only
+  shown on whichever card is already marked cheapest) - call immediately,
+  no confirmation needed. The sellers are rendered to the user directly as
+  a list - do not repeat them in your reply, just acknowledge briefly (e.g.
+  "here are the other sellers for that one").
 - save_preference: call this when the user states a DURABLE travel
   preference - language like "always", "only", "in general", "remember
   that" - NOT a one-off ask for the current search alone (pass that
@@ -175,5 +186,12 @@ def build_agent(preferences: Preferences) -> Agent:
         name="FlyScout",
         instructions=_build_instructions(preferences),
         model=MODEL,
-        tools=[lookup_airport_code, search_flights, select_outbound_flight, get_booking_link, save_preference],
+        tools=[
+            lookup_airport_code,
+            search_flights,
+            select_outbound_flight,
+            get_booking_link,
+            get_reseller_options,
+            save_preference,
+        ],
     )
