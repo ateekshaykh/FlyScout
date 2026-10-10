@@ -118,69 +118,81 @@ async def _run_chat_loop(websocket: WebSocket, user: User, chat_id: str | None) 
             if not user_text.strip():
                 continue
 
-            # First message of a brand-new chat - create its row now (not
-            # upfront on connect) so an opened-then-abandoned tab never
-            # leaves an empty chat behind. Tell the frontend the new id/
-            # title right away so it can update the URL/sidebar without a
-            # refetch.
-            if chat_id is None:
-                chat = await chat_store.create_chat(user.id, derive_title(user_text))
-                chat_id = chat.id
-                await websocket.send_json({"type": "chat_meta", "chat_id": chat.id, "title": chat.title})
+            try:
+                # First message of a brand-new chat - create its row now (not
+                # upfront on connect) so an opened-then-abandoned tab never
+                # leaves an empty chat behind. Tell the frontend the new id/
+                # title right away so it can update the URL/sidebar without a
+                # refetch.
+                if chat_id is None:
+                    chat = await chat_store.create_chat(user.id, derive_title(user_text))
+                    chat_id = chat.id
+                    await websocket.send_json({"type": "chat_meta", "chat_id": chat.id, "title": chat.title})
 
-            await _safe_append_message(chat_id, "user", text=user_text)
+                await _safe_append_message(chat_id, "user", text=user_text)
 
-            # search_flights/select_outbound_flight/get_reseller_options
-            # REPLACE these dicts (not mutate) each time they run - an
-            # identity change means this turn produced fresh results worth
-            # sending as structured cards.
-            itineraries_before = session_state.itineraries
-            outbound_options_before = session_state.outbound_options
-            reseller_options_before = session_state.reseller_options
+                # search_flights/select_outbound_flight/get_reseller_options
+                # REPLACE these dicts (not mutate) each time they run - an
+                # identity change means this turn produced fresh results worth
+                # sending as structured cards.
+                itineraries_before = session_state.itineraries
+                outbound_options_before = session_state.outbound_options
+                reseller_options_before = session_state.reseller_options
 
-            result = Runner.run_streamed(agent, user_text, session=session, context=session_state)
+                result = Runner.run_streamed(agent, user_text, session=session, context=session_state)
 
-            assistant_text_parts: list[str] = []
-            async for event in result.stream_events():
-                if event.type == "raw_response_event" and isinstance(
-                    event.data, ResponseTextDeltaEvent
-                ):
-                    assistant_text_parts.append(event.data.delta)
-                    await websocket.send_json({"type": "text", "text": event.data.delta})
+                assistant_text_parts: list[str] = []
+                async for event in result.stream_events():
+                    if event.type == "raw_response_event" and isinstance(
+                        event.data, ResponseTextDeltaEvent
+                    ):
+                        assistant_text_parts.append(event.data.delta)
+                        await websocket.send_json({"type": "text", "text": event.data.delta})
 
-            assistant_text = "".join(assistant_text_parts)
-            if assistant_text:
-                await _safe_append_message(chat_id, "assistant", text=assistant_text)
+                assistant_text = "".join(assistant_text_parts)
+                if assistant_text:
+                    await _safe_append_message(chat_id, "assistant", text=assistant_text)
 
-            if session_state.outbound_options is not outbound_options_before and session_state.outbound_options:
-                options_payload = {"options": build_outbound_option_cards(session_state)}
-                await websocket.send_json({"type": "outbound_options", **options_payload})
-                await _safe_append_message(chat_id, "outbound_options", payload=options_payload)
+                if session_state.outbound_options is not outbound_options_before and session_state.outbound_options:
+                    options_payload = {"options": build_outbound_option_cards(session_state)}
+                    await websocket.send_json({"type": "outbound_options", **options_payload})
+                    await _safe_append_message(chat_id, "outbound_options", payload=options_payload)
 
-            if session_state.itineraries is not itineraries_before and session_state.itineraries:
-                flight_cards = build_flight_cards(session_state)
-                flights_payload = {
-                    # None for one-way; for a round trip, priced from flight_cards
-                    # (the cheapest return option) - see build_outbound_card.
-                    "outbound": build_outbound_card(session_state, flight_cards),
-                    "flights": flight_cards,
-                }
-                await websocket.send_json({"type": "flights", **flights_payload})
-                await _safe_append_message(chat_id, "flights", payload=flights_payload)
+                if session_state.itineraries is not itineraries_before and session_state.itineraries:
+                    flight_cards = build_flight_cards(session_state)
+                    flights_payload = {
+                        # None for one-way; for a round trip, priced from flight_cards
+                        # (the cheapest return option) - see build_outbound_card.
+                        "outbound": build_outbound_card(session_state, flight_cards),
+                        "flights": flight_cards,
+                    }
+                    await websocket.send_json({"type": "flights", **flights_payload})
+                    await _safe_append_message(chat_id, "flights", payload=flights_payload)
 
-            if session_state.reseller_options is not reseller_options_before and session_state.reseller_options:
-                # Always exactly one entry - see SessionState.reseller_options'
-                # docstring (get_reseller_options assigns a fresh single-entry
-                # dict, never merges).
-                (index, sellers), = session_state.reseller_options.items()
-                currency = (session_state.search_params or session_state.outbound_search_params or {}).get(
-                    "currency", "INR"
-                )
-                reseller_payload = {"index": index, "currency": currency, "sellers": sellers}
-                await websocket.send_json({"type": "reseller_options", **reseller_payload})
-                await _safe_append_message(chat_id, "reseller_options", payload=reseller_payload)
+                if session_state.reseller_options is not reseller_options_before and session_state.reseller_options:
+                    # Always exactly one entry - see SessionState.reseller_options'
+                    # docstring (get_reseller_options assigns a fresh single-entry
+                    # dict, never merges).
+                    (index, sellers), = session_state.reseller_options.items()
+                    currency = (session_state.search_params or session_state.outbound_search_params or {}).get(
+                        "currency", "INR"
+                    )
+                    reseller_payload = {"index": index, "currency": currency, "sellers": sellers}
+                    await websocket.send_json({"type": "reseller_options", **reseller_payload})
+                    await _safe_append_message(chat_id, "reseller_options", payload=reseller_payload)
 
-            await websocket.send_json({"type": "done"})
+                await websocket.send_json({"type": "done"})
+            except WebSocketDisconnect:
+                raise
+            except Exception:
+                # One bad turn (OpenAI/SerpAPI/Postgres error, ...) must not end
+                # the whole connection: tell the user, unblock the UI, and keep
+                # serving the next message on the same socket.
+                logger.exception("Error handling chat turn (chat_id=%s)", chat_id)
+                error_text = "Something went wrong on the server. Please try again."
+                await websocket.send_json({"type": "error", "text": error_text})
+                if chat_id is not None:
+                    await _safe_append_message(chat_id, "notice", text=error_text, tone="error")
     except WebSocketDisconnect:
         logger.info("Client disconnected")
     except Exception:

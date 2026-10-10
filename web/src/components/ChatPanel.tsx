@@ -159,6 +159,15 @@ export function ChatPanel({ chatId, onRouteUpdate, onChatMeta }: ChatPanelProps)
   // synchronously from connect() below, including on auto-reconnect,
   // without retriggering the connection effect itself.
   const chatIdRef = useRef<string | null>(chatId)
+  // Latest parent callbacks, read from the socket handler below. Kept in refs
+  // so the connection effect can depend on [token] alone - listing the
+  // callbacks there would reopen the socket whenever the parent re-renders.
+  const onRouteUpdateRef = useRef(onRouteUpdate)
+  const onChatMetaRef = useRef(onChatMeta)
+  useEffect(() => {
+    onRouteUpdateRef.current = onRouteUpdate
+    onChatMetaRef.current = onChatMeta
+  })
 
   // Hydrate a resumed chat's transcript once, before/while the socket
   // connects. chatId is fixed for this component's lifetime - Dashboard
@@ -239,7 +248,7 @@ export function ChatPanel({ chatId, onRouteUpdate, onChatMeta }: ChatPanelProps)
           }
         } else if (data.type === "flights") {
           setItems((prev) => [...prev, { kind: "flights", id: uid(), outbound: data.outbound, flights: data.flights }])
-          onRouteUpdate?.(deriveRoute(data.flights, data.outbound))
+          onRouteUpdateRef.current?.(deriveRoute(data.flights, data.outbound))
         } else if (data.type === "outbound_options") {
           setItems((prev) => [...prev, { kind: "outbound-options", id: uid(), options: data.options }])
         } else if (data.type === "reseller_options") {
@@ -249,7 +258,7 @@ export function ChatPanel({ chatId, onRouteUpdate, onChatMeta }: ChatPanelProps)
           ])
         } else if (data.type === "chat_meta") {
           chatIdRef.current = data.chat_id
-          onChatMeta?.({ id: data.chat_id, title: data.title })
+          onChatMetaRef.current?.({ id: data.chat_id, title: data.title })
         } else if (data.type === "done") {
           currentAssistantId.current = null
           setPending(false)

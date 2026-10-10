@@ -1,0 +1,105 @@
+import httpx
+
+import flight_search as fs
+
+
+def _response(status=200, text="", headers=None):
+    return httpx.Response(status, text=text, headers=headers or {})
+
+
+# --- redirect extraction ---------------------------------------------------
+
+
+def test_extract_redirect_from_location_header():
+    resp = _response(302, headers={"location": "https://airline.example/book?x=1"})
+    assert fs._extract_redirect_url(resp) == "https://airline.example/book?x=1"
+
+
+def test_extract_redirect_from_meta_refresh():
+    html = '<html><head><meta http-equiv="refresh" content="0; url=\'https://ota.example/a?b=1&amp;c=2\'"></head></html>'
+    assert fs._extract_redirect_url(_response(200, html)) == "https://ota.example/a?b=1&c=2"
+
+
+def test_extract_redirect_ignores_unrelated_meta_and_returns_none():
+    html = '<meta charset="utf-8"><meta name="viewport" content="width=device-width">'
+    assert fs._extract_redirect_url(_response(200, html)) is None
+
+
+def test_extract_offer_prefers_together_then_departing():
+    assert fs._extract_offer({"together": {"price": 1}, "departing": {"price": 2}}) == {"price": 1}
+    assert fs._extract_offer({"departing": {"price": 2}}) == {"price": 2}
+    assert fs._extract_offer({}) is None
+
+
+# --- cheapest-seller selection ----------------------------------------------
+
+
+def _option(seller, price, with_request=True):
+    offer = {"book_with": seller, "price": price}
+    if with_request:
+        offer["booking_request"] = {"url": f"https://g.example/{seller}", "post_data": "x"}
+    return {"together": offer}
+
+
+async def test_resolve_picks_cheapest_not_first(monkeypatch):
+    options = [_option("Airline", 300), _option("CheapOTA", 120), _option("OtherOTA", 200)]
+
+    async def fake_search(params):
+        return {"booking_options": options}
+
+    resolved = []
+
+    async def fake_redirect(req):
+        resolved.append(req["url"])
+        return "https://vendor.example/" + req["url"].rsplit("/", 1)[1]
+
+    monkeypatch.setattr(fs, "_run_search", fake_search)
+    monkeypatch.setattr(fs, "_resolve_redirect", fake_redirect)
+
+    link, raw = await fs._resolve_booking_link({"booking_token": "t"}, {})
+    assert link == {"url": "https://vendor.example/CheapOTA", "book_with": "CheapOTA", "price": 120}
+    assert raw == options
+    assert resolved == ["https://g.example/CheapOTA"]  # only the winner is resolved
+
+
+async def test_resolve_skips_offers_without_request_or_price(monkeypatch):
+    options = [
+        _option("NoRequest", 50, with_request=False),
+        {"together": {"book_with": "NoPrice", "booking_request": {"url": "u", "post_data": "x"}}},
+        _option("Real", 400),
+    ]
+
+    async def fake_search(params):
+        return {"booking_options": options}
+
+    async def fake_redirect(req):
+        return "https://vendor.example/real"
+
+    monkeypatch.setattr(fs, "_run_search", fake_search)
+    monkeypatch.setattr(fs, "_resolve_redirect", fake_redirect)
+    link, _ = await fs._resolve_booking_link({"booking_token": "t"}, {})
+    assert link["book_with"] == "Real"
+
+
+async def test_resolve_without_token_makes_no_search(monkeypatch):
+    async def boom(params):
+        raise AssertionError("should not search")
+
+    monkeypatch.setattr(fs, "_run_search", boom)
+    assert await fs._resolve_booking_link({}, {}) == (None, [])
+
+
+async def test_resolve_keeps_raw_options_when_redirect_fails(monkeypatch):
+    options = [_option("A", 100)]
+
+    async def fake_search(params):
+        return {"booking_options": options}
+
+    async def no_redirect(req):
+        return None
+
+    monkeypatch.setattr(fs, "_run_search", fake_search)
+    monkeypatch.setattr(fs, "_resolve_redirect", no_redirect)
+    link, raw = await fs._resolve_booking_link({"booking_token": "t"}, {})
+    assert link is None
+    assert raw == options  # still usable for "Compare sellers"

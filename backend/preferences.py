@@ -151,8 +151,9 @@ async def save_preference(
     max_price: int | None = None,
     notes: str | None = None,
 ) -> str:
-    """Save a DURABLE travel preference the user just stated, so future
-    searches apply it automatically without being asked again.
+    """Save a DURABLE travel preference the user just stated, so it is
+    remembered across future chats. Saving does NOT apply it to any search:
+    only apply a saved preference when the user explicitly asks for it.
 
     Only call this for something that should persist across future
     searches - language like "always", "only", "in general", "remember

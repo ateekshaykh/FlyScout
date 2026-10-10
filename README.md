@@ -182,6 +182,16 @@ just returns a JSON health check.
 `docker compose up -d postgres` from the project root before running the
 backend.)
 
+### Tests
+
+Backend unit tests (no database, OpenAI, or SerpAPI needed - those are stubbed):
+
+```bash
+cd backend
+pip install -r requirements-dev.txt
+pytest
+```
+
 ### Or: run everything in Docker
 
 `docker-compose.yml` has all three pieces - `postgres`, `backend`
