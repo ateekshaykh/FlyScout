@@ -1,12 +1,14 @@
--- FlyScout - users table
+-- FlyScout - schema: users, chats, chat_messages, user_preferences
 --
--- Run once against a fresh database:
+-- Run against a fresh database, and re-run any time after pulling changes -
+-- every statement is idempotent, which is also how an existing database
+-- picks up newer columns/constraints:
 --   psql "$DATABASE_URL" -f schema.sql
 --
 -- NOTE: airport/IATA lookup no longer lives here - it's an in-memory index
 -- (data/airports.csv + a semantic-search embeddings index) built by
 -- scripts/build_airport_index.py and loaded straight into the app process;
--- see airport_lookup.py. Postgres is only used for user accounts now.
+-- see airport_lookup.py. Postgres holds accounts, chat history and preferences.
 
 -- pgcrypto for gen_random_uuid() - explicit rather than relying on it being
 -- a core builtin, so this schema works the same on any Postgres >= 13.

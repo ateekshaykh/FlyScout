@@ -252,8 +252,8 @@ reload while the backend runs in Docker.
 backend/
   main.py            FastAPI app: CORS, auth routes, the chat WebSocket
   agent.py           builds the Agent - instructions, model, tool wiring
-  auth.py            JWT issue/verify
-  auth_routes.py      /api/auth/register, /login, /me (GET + PATCH)
+  auth.py            JWT issue/verify/revoke, single-use WebSocket tickets
+  auth_routes.py      /api/auth/register, /login, /me (GET + PATCH), /ws-ticket, /logout-all
   users.py           Postgres-backed user accounts (bcrypt)
   chats.py           Postgres-backed chat history (display-only - see Architecture)
   chats_routes.py    /api/chats, /api/chats/{id}/messages
@@ -274,7 +274,7 @@ backend/
 web/
   src/pages/         Landing, Login, Register, Dashboard
   src/components/     Sidebar, ChatPanel, FlightCard, PreferencesDialog, auth dialog, shadcn/ui primitives
-  src/lib/           api client, auth context, flight-card formatting helpers
+  src/lib/           api client, auth + toast providers (and their hooks), flight-card formatting helpers
   Dockerfile         build the Vite app, serve it via nginx
   nginx.conf         SPA fallback (routes like /login -> index.html)
 docker-compose.yml   postgres (user accounts) + backend + frontend

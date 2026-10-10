@@ -1,12 +1,16 @@
 """
 FlyScout - backend
 
-An API-only FastAPI server (auth + WebSocket chat) for the React frontend
-in web/. Each WebSocket connection gets its own in-memory SQLiteSession, so
-conversation context is kept turn to turn for that browser tab, and its own
-Agent (see agent.py for its instructions and tools - lookup_airport_code,
-search_flights, get_booking_link). No actual booking/payment happens here -
-get_booking_link only resolves to the vendor's own booking page.
+An API-only FastAPI server (JWT auth + REST routes for chats and preferences
++ one WebSocket for chat) for the React frontend in web/. Each WebSocket
+connection gets its own in-memory SQLiteSession, so conversation context is
+kept turn to turn for that browser tab, and its own Agent (see agent.py for
+its instructions and its six tools - lookup_airport_code, search_flights,
+select_outbound_flight, get_booking_link, get_reseller_options,
+save_preference). Transcripts are persisted to Postgres for display only
+(chats.py); saved preferences are the one thing read back into the agent's
+context (preferences.py). No actual booking/payment happens here - booking
+links only resolve to the seller's own booking page.
 """
 
 import logging

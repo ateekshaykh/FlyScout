@@ -11,10 +11,15 @@ architecture, backend setup, and how to run both servers together.
 src/
   pages/         Landing, Login, Register, Dashboard
   components/    Sidebar, ChatPanel, FlightCard, EditProfileDialog,
+                 PreferencesDialog, ProtectedRoute, ThemeToggle,
                  shadcn/ui primitives under components/ui/
   lib/
-    api.ts       axios client + typed calls to the backend's /api/auth/*
-    auth.tsx     AuthProvider/useAuth - JWT storage, login/register/logout
+    api.ts       axios client + typed calls to the backend's /api/*
+    auth.tsx     AuthProvider - JWT storage, login/register/logout (+ sign
+                 out everywhere), drops the session on a 401
+    auth-context.ts  AuthContext + useAuth (split out so auth.tsx only
+                 exports a component - keeps Vite fast-refresh working)
+    toast.tsx / toast-context.ts  same split for the toast provider/useToast
     flights.ts   flight-card formatting (price/date/duration helpers)
     theme.ts     dark/light mode persistence
 ```
@@ -45,10 +50,15 @@ section of the [project root README](../README.md).
 - **Enter-to-submit** is handled explicitly via `onKeyDown` +
   `form.requestSubmit()`, not left to the browser's implicit form
   submission - more reliable across input methods.
-- **Round-trip flight cards**: the backend auto-picks the top-ranked
-  outbound leg (shown as a non-bookable summary card via
-  `<FlightCard variant="outbound-summary">`); the numbered, bookable cards
-  are the return options, each already priced for the full round trip.
+- **Round-trip flight cards**: a search first shows the outbound options as
+  selectable cards (`<FlightCard variant="outbound-option">`); picking one
+  sends a structured chat message, and the backend then returns the
+  numbered, bookable return options - each already priced for the full
+  round trip - under a non-bookable summary of the chosen outbound
+  (`variant="outbound-summary"`).
+- **Chat socket auth**: `ChatPanel` asks `POST /api/auth/ws-ticket` for a
+  single-use ticket before every connect (including auto-reconnects) and
+  opens the socket with `?ticket=` - the JWT never goes in the URL.
 
 ## Build tooling
 
