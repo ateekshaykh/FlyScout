@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import { Moon, Sun } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -9,11 +9,7 @@ import { applyTheme, getStoredTheme, type Theme } from "@/lib/theme"
  * the dashboard, kept separate since its full-width "Dark theme"/"Light
  * theme" text label doesn't fit a floating corner button here. */
 export function ThemeToggle({ className }: { className?: string }) {
-  const [theme, setTheme] = useState<Theme>("light")
-
-  useEffect(() => {
-    setTheme(getStoredTheme())
-  }, [])
+  const [theme, setTheme] = useState<Theme>(getStoredTheme)
 
   function toggle() {
     const next: Theme = theme === "light" ? "dark" : "light"

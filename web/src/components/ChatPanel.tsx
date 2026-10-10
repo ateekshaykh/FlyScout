@@ -7,7 +7,7 @@ import { IndianRupee, Plane, Repeat, Send, SlidersHorizontal, TrendingDown } fro
 import { FlightCard } from "@/components/FlightCard"
 import { Button } from "@/components/ui/button"
 import { API_BASE_URL, getChatMessages, getWsTicket, type StoredChatMessage } from "@/lib/api"
-import { useAuth } from "@/lib/auth"
+import { useAuth } from "@/lib/auth-context"
 import {
   airlineDotColor,
   deriveRoute,

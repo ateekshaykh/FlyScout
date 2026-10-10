@@ -1,12 +1,12 @@
-import { createContext, useCallback, useContext, useState } from "react"
+import { useCallback, useState } from "react"
 import type { ReactNode } from "react"
+
+import { ToastContext } from "./toast-context"
 
 interface ToastItem {
   id: string
   message: string
 }
-
-const ToastContext = createContext<((message: string) => void) | null>(null)
 
 let nextId = 0
 const DURATION_MS = 3000
@@ -42,10 +42,4 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       </div>
     </ToastContext.Provider>
   )
-}
-
-export function useToast(): (message: string) => void {
-  const ctx = useContext(ToastContext)
-  if (!ctx) throw new Error("useToast() must be used within <ToastProvider>")
-  return ctx
 }

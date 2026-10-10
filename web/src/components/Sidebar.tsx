@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
 import { EditProfileDialog } from "@/components/EditProfileDialog"
 import { PreferencesDialog } from "@/components/PreferencesDialog"
-import { useAuth } from "@/lib/auth"
+import { useAuth } from "@/lib/auth-context"
 import { deleteChat, listChats, type ChatSummary } from "@/lib/api"
 import { applyTheme, getStoredTheme, type Theme } from "@/lib/theme"
 
@@ -34,15 +34,16 @@ interface SidebarProps {
 export function Sidebar({ onNewChat, onClose, activeChatId, onSelectChat, chatsVersion }: SidebarProps) {
   const { user, logout } = useAuth()
   const navigate = useNavigate()
-  const [theme, setTheme] = useState<Theme>("light")
+  const [theme, setTheme] = useState<Theme>(getStoredTheme)
   const [editProfileOpen, setEditProfileOpen] = useState(false)
   const [preferencesOpen, setPreferencesOpen] = useState(false)
   const [chats, setChats] = useState<ChatSummary[]>([])
 
+  // Make the document match the stored theme on mount (the toggle below
+  // keeps them in sync from then on).
   useEffect(() => {
-    const stored = getStoredTheme()
-    setTheme(stored)
-    applyTheme(stored)
+    applyTheme(theme)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount only; toggling applies the theme itself
   }, [])
 
   // Refetches whenever a chat is created (chatsVersion) - a brand-new chat

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react"
+import { useState } from "react"
 import { useNavigate, useParams } from "react-router-dom"
 import { PanelLeft } from "lucide-react"
 
@@ -43,14 +43,14 @@ export default function Dashboard() {
   // wrong tears down the live WebSocket mid-response - see git history for
   // the bug this fixed (no typing indicator, reply silently dropped, right
   // as a brand-new chat's first message was still streaming in).
-  const selfAnnouncedIdRef = useRef<string | null>(null)
+  const [selfAnnouncedId, setSelfAnnouncedId] = useState<string | null>(null)
 
   // Mirrors the header's own h1 exactly, so the tab title is actually
   // useful with several searches open in different tabs.
   useDocumentTitle(route ? `${route.origin} → ${route.destination} - FlyScout` : "Flight search - FlyScout")
 
   function handleNewChat() {
-    selfAnnouncedIdRef.current = null
+    setSelfAnnouncedId(null)
     setChatKey((k) => k + 1)
     setRoute(null)
     navigate("/dashboard")
@@ -58,14 +58,14 @@ export default function Dashboard() {
 
   function handleSelectChat(id: string) {
     if (id === chatId) return
-    selfAnnouncedIdRef.current = null
+    setSelfAnnouncedId(null)
     setChatKey((k) => k + 1)
     setRoute(null)
     navigate(`/dashboard/${id}`)
   }
 
   function handleChatMeta(chat: { id: string; title: string }) {
-    selfAnnouncedIdRef.current = chat.id
+    setSelfAnnouncedId(chat.id)
     // Only a brand-new chat needs the URL updated - resuming an existing
     // one already has chatId set to the same value. `replace` so the
     // pre-assignment "/dashboard" doesn't linger in back-button history.
@@ -79,7 +79,7 @@ export default function Dashboard() {
   // names a DIFFERENT chat than the one currently mounted already announced
   // itself as. Falls back to the chatKey counter while there's no chatId at
   // all, purely to tell separate "New chat" clicks apart from each other.
-  const panelKey = chatId && chatId !== selfAnnouncedIdRef.current ? chatId : `new-${chatKey}`
+  const panelKey = chatId && chatId !== selfAnnouncedId ? chatId : `new-${chatKey}`
 
   return (
     <div className="flex h-svh bg-muted">

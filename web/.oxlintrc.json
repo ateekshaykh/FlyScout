@@ -4,5 +4,14 @@
   "rules": {
     "react/rules-of-hooks": "error",
     "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
+  },
+  "overrides": [
+    {
+      // shadcn/ui primitives export their cva variant helpers (buttonVariants,
+      // badgeVariants) next to the component by design - fast-refresh then
+      // does a full reload for those files, which is fine for generated code.
+      "files": ["src/components/ui/**"],
+      "rules": { "react/only-export-components": "off" }
+    }
+  ]
 }
