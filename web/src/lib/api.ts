@@ -37,6 +37,18 @@ export async function updateProfileName(name: string): Promise<AuthResponse> {
   return data
 }
 
+// Short-lived, single-use credential for the chat WebSocket - the JWT itself
+// never goes in the WS URL (see backend/auth.py).
+export async function getWsTicket(): Promise<string> {
+  const { data } = await api.post<{ ticket: string }>("/api/auth/ws-ticket")
+  return data.ticket
+}
+
+// Revokes every token issued to this user, on all devices (including this one).
+export async function logoutAllDevices(): Promise<void> {
+  await api.post("/api/auth/logout-all")
+}
+
 export interface ChatSummary {
   id: string
   title: string

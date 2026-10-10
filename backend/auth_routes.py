@@ -7,7 +7,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, EmailStr, Field
 
-from auth import create_access_token, get_current_user
+from auth import create_access_token, get_current_user, issue_ws_ticket
 from users import EmailAlreadyRegistered, User, user_store
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -26,6 +26,10 @@ class LoginRequest(BaseModel):
 
 class UpdateProfileRequest(BaseModel):
     name: str = Field(min_length=1, max_length=200)
+
+
+class WsTicketResponse(BaseModel):
+    ticket: str
 
 
 class UserOut(BaseModel):
@@ -75,7 +79,21 @@ async def me(current_user: User = Depends(get_current_user)) -> UserOut:
 async def update_profile(
     body: UpdateProfileRequest, current_user: User = Depends(get_current_user)
 ) -> TokenResponse:
-    # Reissue the token: it carries `name` as a claim, so the old token
-    # would keep showing the stale name until the user logged in again.
+    # Tokens no longer carry the name (it's read from the DB per request),
+    # but the frontend stores the response's token+user pair as-is, so keep
+    # returning a fresh one.
     updated = await user_store.update_name(current_user.id, body.name)
     return _token_response(updated)
+
+
+@router.post("/ws-ticket", response_model=WsTicketResponse)
+async def ws_ticket(current_user: User = Depends(get_current_user)) -> WsTicketResponse:
+    """Short-lived, single-use credential for opening the chat WebSocket -
+    see auth.py for why the JWT itself never goes in the WS URL."""
+    return WsTicketResponse(ticket=issue_ws_ticket(current_user))
+
+
+@router.post("/logout-all", status_code=status.HTTP_204_NO_CONTENT)
+async def logout_all(current_user: User = Depends(get_current_user)) -> None:
+    """Revokes every token issued to this user (all devices, this one too)."""
+    await user_store.revoke_all_tokens(current_user.id)

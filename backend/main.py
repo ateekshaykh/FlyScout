@@ -208,9 +208,10 @@ async def _run_chat_loop(websocket: WebSocket, user: User, chat_id: str | None) 
 
 @app.websocket("/api/ws/chat")
 async def chat_ws(websocket: WebSocket) -> None:
-    """Chat socket for the React dashboard - requires ?token=<JWT>, and
-    accepts an optional ?chat_id=<uuid> to resume/append to an existing
-    chat (must belong to this user) instead of starting a new one."""
+    """Chat socket for the React dashboard - requires ?ticket=<single-use ticket from
+    POST /api/auth/ws-ticket>, and accepts an optional ?chat_id=<uuid> to
+    resume/append to an existing chat (must belong to this user) instead of
+    starting a new one."""
     user = await get_user_from_websocket(websocket)
     if user is None:
         # Per ASGI spec, reject before accept() so the browser sees a clean

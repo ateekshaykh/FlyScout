@@ -20,6 +20,11 @@ CREATE TABLE IF NOT EXISTS users (
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Bumped to revoke every JWT issued to the user so far (sign out everywhere).
+-- Separate ALTER so databases created before this column existed pick it up
+-- by simply re-running this file.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0;
+
 -- Case-insensitive uniqueness - "user@x.com" and "User@X.com" are the same account.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_lower ON users (lower(email));
 

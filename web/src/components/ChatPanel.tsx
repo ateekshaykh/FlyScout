@@ -6,7 +6,7 @@ import { IndianRupee, Plane, Repeat, Send, SlidersHorizontal, TrendingDown } fro
 
 import { FlightCard } from "@/components/FlightCard"
 import { Button } from "@/components/ui/button"
-import { API_BASE_URL, getChatMessages, type StoredChatMessage } from "@/lib/api"
+import { API_BASE_URL, getChatMessages, getWsTicket, type StoredChatMessage } from "@/lib/api"
 import { useAuth } from "@/lib/auth"
 import {
   airlineDotColor,
@@ -58,11 +58,11 @@ type ChatItem =
 // chatId is read at connect-time (including on the auto-reconnect below), not
 // baked in once - so a dropped connection reconnects into the SAME chat
 // rather than silently starting a second one (see chatIdRef in ChatPanel).
-function wsUrl(token: string, chatId: string | null): string {
+function wsUrl(ticket: string, chatId: string | null): string {
   const url = new URL(API_BASE_URL)
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
   url.pathname = "/api/ws/chat"
-  const params = new URLSearchParams({ token })
+  const params = new URLSearchParams({ ticket })
   if (chatId) params.set("chat_id", chatId)
   url.search = `?${params.toString()}`
   return url.toString()
@@ -203,10 +203,18 @@ export function ChatPanel({ chatId, onRouteUpdate, onChatMeta }: ChatPanelProps)
   useEffect(() => {
     if (!token) return
     let cancelled = false
-    let socket: WebSocket
 
-    function connect() {
-      socket = new WebSocket(wsUrl(token!, chatIdRef.current))
+    async function connect() {
+      // A fresh single-use ticket per attempt, including auto-reconnects.
+      let ticket: string
+      try {
+        ticket = await getWsTicket()
+      } catch {
+        if (!cancelled) setTimeout(connect, 1500)
+        return
+      }
+      if (cancelled) return
+      const socket = new WebSocket(wsUrl(ticket, chatIdRef.current))
       wsRef.current = socket
 
       socket.onopen = () => setConnected(true)

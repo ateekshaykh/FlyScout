@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState } from "react"
 import type { ReactNode } from "react"
 
-import { api, loginUser, registerUser, updateProfileName, type AuthUser } from "./api"
+import { api, loginUser, logoutAllDevices, registerUser, updateProfileName, type AuthUser } from "./api"
 
 const STORAGE_KEY = "flyscout.auth"
 
@@ -18,6 +18,8 @@ interface AuthContextValue {
   register: (name: string, email: string, password: string) => Promise<void>
   updateName: (name: string) => Promise<void>
   logout: () => void
+  /** Revokes every session on every device (this one included), then signs out. */
+  logoutAll: () => Promise<void>
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null)
@@ -45,6 +47,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setAuth(stored)
     }
     setIsReady(true)
+  }, [])
+
+  // A 401 on a request that carried our token means it was revoked, the
+  // account is gone, or it expired - drop the dead session instead of
+  // leaving the app half-broken. Login/register 401s (wrong password) never
+  // carry a token, so they're untouched.
+  useEffect(() => {
+    const id = api.interceptors.response.use(undefined, (error) => {
+      if (error?.response?.status === 401 && error.config?.headers?.Authorization) {
+        persist(null)
+      }
+      return Promise.reject(error)
+    })
+    return () => api.interceptors.response.eject(id)
   }, [])
 
   function persist(next: StoredAuth | null) {
@@ -76,6 +92,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         persist({ token: res.access_token, user: res.user })
       },
       logout() {
+        persist(null)
+      },
+      async logoutAll() {
+        await logoutAllDevices()
         persist(null)
       },
     }),

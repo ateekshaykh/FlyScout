@@ -1,22 +1,29 @@
 """
 JWT issuance and verification for the FastAPI app.
 
-Tokens carry the user's id/email/name as claims, so authenticated requests
-don't need a DB round-trip to know who's calling - just a signature check.
-That's a deliberate tradeoff: a name/email change won't take effect until
-the user's token is reissued (next login), which is fine for this app.
+Tokens carry the user's id as the subject plus a `tv` (token version)
+claim. Every authenticated request re-reads the user row and rejects the
+token if the user is gone or their stored token_version has moved on - one
+cheap primary-key lookup buys real revocation ("sign out everywhere" bumps
+the version) and means a name change shows up immediately.
+
+The chat WebSocket doesn't take the JWT at all: browsers can't set headers
+on a WS handshake, and a token in the URL ends up in server/proxy logs. It
+takes a short-lived, single-use ticket from POST /api/auth/ws-ticket instead.
 """
 
 from __future__ import annotations
 
 import datetime
 import os
+import secrets
+import time
 
 import jwt
 from fastapi import Depends, HTTPException, WebSocket, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from users import User
+from users import User, user_store
 
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_DAYS = 7
@@ -38,8 +45,7 @@ def create_access_token(user: User) -> str:
     now = datetime.datetime.now(datetime.timezone.utc)
     payload = {
         "sub": user.id,
-        "email": user.email,
-        "name": user.name,
+        "tv": user.token_version,
         "iat": now,
         "exp": now + datetime.timedelta(days=ACCESS_TOKEN_EXPIRE_DAYS),
     }
@@ -58,8 +64,17 @@ def decode_access_token(token: str) -> dict:
         raise InvalidToken(str(e)) from e
 
 
-def _claims_to_user(claims: dict) -> User:
-    return User(id=claims["sub"], name=claims["name"], email=claims["email"])
+async def _user_for_token(token: str) -> User:
+    """Validates signature/expiry, then checks the token against the user's
+    CURRENT row. Raises InvalidToken for anything that shouldn't get in:
+    bad signature, expired, deleted user, or a revoked (stale-version) token.
+    Tokens issued before `tv` existed count as version 0, so they keep
+    working until the first revocation."""
+    claims = decode_access_token(token)
+    user = await user_store.get_by_id(claims.get("sub", ""))
+    if user is None or claims.get("tv", 0) != user.token_version:
+        raise InvalidToken("Token is no longer valid")
+    return user
 
 
 # --- FastAPI dependency, for regular HTTP routes (Authorization: Bearer <token>) ---
@@ -71,23 +86,40 @@ async def get_current_user(
     if credentials is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
     try:
-        claims = decode_access_token(credentials.credentials)
+        return await _user_for_token(credentials.credentials)
     except InvalidToken as e:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(e)) from e
-    return _claims_to_user(claims)
 
 
-# --- WebSocket auth: browsers can't set custom headers on the WS handshake, ---
-# --- so the token travels as a query param instead: /api/ws/chat?token=... ---
+# --- WebSocket auth: single-use tickets --------------------------------------
+# Held in this process's memory, so with multiple backend workers a ticket
+# must be redeemed by the worker that issued it - move this to Redis/Postgres
+# before scaling out.
+
+WS_TICKET_TTL_SECONDS = 30
+_ws_tickets: dict[str, tuple[User, float]] = {}  # ticket -> (user, expires_at monotonic)
+
+
+def issue_ws_ticket(user: User) -> str:
+    now = time.monotonic()
+    for stale in [t for t, (_, exp) in _ws_tickets.items() if exp <= now]:
+        del _ws_tickets[stale]
+    ticket = secrets.token_urlsafe(32)
+    _ws_tickets[ticket] = (user, now + WS_TICKET_TTL_SECONDS)
+    return ticket
 
 
 async def get_user_from_websocket(websocket: WebSocket) -> User | None:
-    """Returns the User for a valid ?token=, or None (caller should close the socket)."""
-    token = websocket.query_params.get("token")
-    if not token:
+    """Returns the User for a valid, unused ?ticket=, or None (caller should
+    close the socket). Redeeming consumes the ticket, so a URL that leaks
+    into a log can't be replayed."""
+    ticket = websocket.query_params.get("ticket")
+    entry = _ws_tickets.pop(ticket, None) if ticket else None
+    if entry is None or entry[1] <= time.monotonic():
         return None
-    try:
-        claims = decode_access_token(token)
-    except InvalidToken:
+    # The ticket was minted moments ago from a validated token, but the user
+    # could have been revoked in between - re-check.
+    user = await user_store.get_by_id(entry[0].id)
+    if user is None or user.token_version != entry[0].token_version:
         return None
-    return _claims_to_user(claims)
+    return user

@@ -96,6 +96,17 @@ click through to book on the real seller's own site. Built on the
   doesn't mean 20 redirect requests for one click).
 - **Auth**: real JWT auth against a Postgres `users` table (bcrypt-hashed
   passwords) - see [backend/auth.py](backend/auth.py), [backend/auth_routes.py](backend/auth_routes.py), [backend/users.py](backend/users.py).
+  - **Revocable tokens**: each JWT carries the user's `token_version`, and
+    every request checks it against the user's current row (one primary-key
+    lookup). `POST /api/auth/logout-all` (the "Sign out of all devices"
+    button in Edit profile) bumps the version, which invalidates every
+    outstanding token; a deleted user's tokens stop working too. An already-open
+    chat socket keeps running until it disconnects.
+  - **WebSocket auth**: the JWT never goes in the WebSocket URL (URLs end up
+    in logs). The frontend first calls `POST /api/auth/ws-ticket` for a
+    30-second, single-use ticket and connects with `?ticket=`. Tickets live in
+    backend memory, so running several backend workers would need them moved
+    to a shared store.
 - **Tracing** ([backend/tracing.py](backend/tracing.py)): optional Langfuse tracing via
   OpenTelemetry. Every agent run, tool call, and handoff shows up
   automatically when configured; opt-in - no keys set, tracing is silently
@@ -144,7 +155,8 @@ notepad .env
 # value (e.g. `python -c "import secrets; print(secrets.token_hex(32))"`).
 # Leave the LANGFUSE_* lines blank to skip tracing.
 
-# 4. Create the users table
+# 4. Create the tables (safe to re-run - also how an existing database picks
+# up newer columns, e.g. users.token_version)
 docker exec -i flyscout-db psql -U flightapp -d flight_assistant < schema.sql
 
 # 5. Build the airport semantic-search index (reads data/airports.csv, calls

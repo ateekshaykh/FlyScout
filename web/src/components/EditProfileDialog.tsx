@@ -17,7 +17,7 @@ import { useAuth } from "@/lib/auth"
 import { useToast } from "@/lib/toast"
 
 export function EditProfileDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
-  const { user, updateName } = useAuth()
+  const { user, updateName, logoutAll } = useAuth()
   const toast = useToast()
   const [name, setName] = useState(user?.name ?? "")
   const [error, setError] = useState<string | null>(null)
@@ -57,6 +57,15 @@ export function EditProfileDialog({ open, onOpenChange }: { open: boolean; onOpe
     }
   }
 
+  async function handleSignOutEverywhere() {
+    setError(null)
+    try {
+      await logoutAll()
+    } catch (err) {
+      setError(apiErrorMessage(err, "Couldn't sign out of all devices - please try again."))
+    }
+  }
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
@@ -82,6 +91,15 @@ export function EditProfileDialog({ open, onOpenChange }: { open: boolean; onOpe
                 {error}
               </p>
             )}
+          </div>
+
+          <div className="border-t pt-4 pb-4">
+            <p className="mb-2 text-sm text-muted-foreground">
+              Signed in somewhere you no longer trust? This ends every session, on every device, including this one.
+            </p>
+            <Button type="button" variant="outline" size="sm" onClick={handleSignOutEverywhere}>
+              Sign out of all devices
+            </Button>
           </div>
 
           <DialogFooter>
