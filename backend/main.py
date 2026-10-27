@@ -26,6 +26,7 @@ from agents import Runner, SQLiteSession
 from openai.types.responses import ResponseTextDeltaEvent
 
 from agent import build_agent
+import rate_limit
 from airport_lookup import airport_lookup
 from auth import get_user_from_websocket
 from auth_routes import router as auth_router
@@ -122,6 +123,30 @@ async def _run_chat_loop(websocket: WebSocket, user: User, chat_id: str | None) 
             if not user_text.strip():
                 continue
 
+            # Before anything that costs money (agent run, chat row, SerpAPI):
+            # refuse oversized or too-frequent messages with a notice, and keep
+            # the connection open so the user can simply try again later.
+            if len(user_text) > rate_limit.MAX_MESSAGE_CHARS:
+                await websocket.send_json(
+                    {
+                        "type": "error",
+                        "text": f"That message is too long - please keep it under {rate_limit.MAX_MESSAGE_CHARS:,} characters.",
+                    }
+                )
+                continue
+            minute_wait = rate_limit.chat_per_minute.blocked(user.id)
+            day_wait = rate_limit.chat_per_day.blocked(user.id)
+            if minute_wait is not None or day_wait is not None:
+                if day_wait is not None:
+                    text = f"You've reached today's message limit - you can send more in {rate_limit.human_wait(day_wait)}."
+                else:
+                    text = f"You're sending messages too quickly - please wait {rate_limit.human_wait(minute_wait)}."
+                logger.info("Chat rate limit hit (user=%s)", user.email)
+                await websocket.send_json({"type": "error", "text": text})
+                continue
+            rate_limit.chat_per_minute.record(user.id)
+            rate_limit.chat_per_day.record(user.id)
+
             try:
                 # First message of a brand-new chat - create its row now (not
                 # upfront on connect) so an opened-then-abandoned tab never
@@ -210,6 +235,10 @@ async def _run_chat_loop(websocket: WebSocket, user: User, chat_id: str | None) 
             pass
 
 
+# user id -> currently open chat sockets (this process only, like the limiters).
+_open_sockets: dict[str, int] = {}
+
+
 @app.websocket("/api/ws/chat")
 async def chat_ws(websocket: WebSocket) -> None:
     """Chat socket for the React dashboard - requires ?ticket=<single-use ticket from
@@ -224,6 +253,12 @@ async def chat_ws(websocket: WebSocket) -> None:
         await websocket.close(code=4401)
         return
 
+    if _open_sockets.get(user.id, 0) >= rate_limit.MAX_SOCKETS_PER_USER:
+        # Each socket holds its own agent + session in memory; cap what one
+        # account can pile up (4429 ~ HTTP 429, mirroring 4401/4404 above).
+        await websocket.close(code=4429)
+        return
+
     chat_id = websocket.query_params.get("chat_id") or None
     if chat_id is not None and await chat_store.get_chat(chat_id, user.id) is None:
         # Doesn't exist, or belongs to someone else - same non-distinguishing
@@ -233,4 +268,12 @@ async def chat_ws(websocket: WebSocket) -> None:
 
     await websocket.accept()
     logger.info("Client connected (authenticated, user=%s, chat_id=%s)", user.email, chat_id)
-    await _run_chat_loop(websocket, user, chat_id)
+    _open_sockets[user.id] = _open_sockets.get(user.id, 0) + 1
+    try:
+        await _run_chat_loop(websocket, user, chat_id)
+    finally:
+        remaining = _open_sockets.get(user.id, 1) - 1
+        if remaining > 0:
+            _open_sockets[user.id] = remaining
+        else:
+            _open_sockets.pop(user.id, None)

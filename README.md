@@ -107,6 +107,25 @@ click through to book on the real seller's own site. Built on the
     30-second, single-use ticket and connects with `?ticket=`. Tickets live in
     backend memory, so running several backend workers would need them moved
     to a shared store.
+- **Rate limiting** ([backend/rate_limit.py](backend/rate_limit.py)): in-memory
+  sliding-window limits, no extra dependency. Every chat message can spend
+  OpenAI and SerpAPI quota, and login would otherwise allow unthrottled
+  password guessing. Over a limit the API answers `429` with a `Retry-After`
+  header, and the chat replies with an error notice and keeps the socket open.
+  - Sign-in: 10 attempts per 5 min per IP, and 5 *failed* attempts per 15 min
+    per (IP, email) - keyed on the pair so a stranger can't lock someone out
+    of their own account. Registration: 5 per hour per IP. WebSocket tickets:
+    30 per minute per user.
+  - Chat, per user: 15 messages per minute and 200 per day, messages over
+    2,000 characters refused, and at most 5 open sockets (close code `4429`).
+    These four are tunable via `CHAT_MESSAGES_PER_MINUTE`,
+    `CHAT_MESSAGES_PER_DAY`, `CHAT_MAX_MESSAGE_CHARS` and
+    `CHAT_MAX_SOCKETS_PER_USER` in `backend/.env`.
+  - Counters live in each process's memory (a restart resets them, and several
+    backend workers would each count separately) - move them to Redis before
+    scaling out. Behind a reverse proxy set `TRUST_PROXY_HEADERS=1` so the real
+    client IP is read from `X-Forwarded-For` - only if the proxy overwrites
+    that header, or callers could spoof their way past the per-IP limits.
 - **Tracing** ([backend/tracing.py](backend/tracing.py)): optional Langfuse tracing via
   OpenTelemetry. Every agent run, tool call, and handoff shows up
   automatically when configured; opt-in - no keys set, tracing is silently
@@ -253,6 +272,7 @@ backend/
   main.py            FastAPI app: CORS, auth routes, the chat WebSocket
   agent.py           builds the Agent - instructions, model, tool wiring
   auth.py            JWT issue/verify/revoke, single-use WebSocket tickets
+  rate_limit.py      sliding-window limiters + the app's limits (see Architecture)
   auth_routes.py      /api/auth/register, /login, /me (GET + PATCH), /ws-ticket, /logout-all
   users.py           Postgres-backed user accounts (bcrypt)
   chats.py           Postgres-backed chat history (display-only - see Architecture)

@@ -204,24 +204,34 @@ export function ChatPanel({ chatId, onRouteUpdate, onChatMeta }: ChatPanelProps)
     if (!token) return
     let cancelled = false
 
+    // Reconnect delay doubles from 1.5s up to 30s and resets once a socket
+    // actually opens - so a brief outage recovers fast, while a rejected
+    // connection (e.g. the per-user open-socket cap, or rate-limited ticket
+    // requests) quiets down instead of hammering the API every 1.5s forever.
+    let attempt = 0
+    const nextRetryDelay = () => Math.min(1500 * 2 ** attempt++, 30000)
+
     async function connect() {
       // A fresh single-use ticket per attempt, including auto-reconnects.
       let ticket: string
       try {
         ticket = await getWsTicket()
       } catch {
-        if (!cancelled) setTimeout(connect, 1500)
+        if (!cancelled) setTimeout(connect, nextRetryDelay())
         return
       }
       if (cancelled) return
       const socket = new WebSocket(wsUrl(ticket, chatIdRef.current))
       wsRef.current = socket
 
-      socket.onopen = () => setConnected(true)
+      socket.onopen = () => {
+        attempt = 0
+        setConnected(true)
+      }
 
       socket.onclose = () => {
         setConnected(false)
-        if (!cancelled) setTimeout(connect, 1500)
+        if (!cancelled) setTimeout(connect, nextRetryDelay())
       }
 
       socket.onerror = () => socket.close()

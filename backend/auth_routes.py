@@ -4,10 +4,11 @@ Registration/login HTTP endpoints, mounted on the main FastAPI app.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, EmailStr, Field
 
 from auth import create_access_token, get_current_user, issue_ws_ticket
+import rate_limit
 from users import EmailAlreadyRegistered, User, user_store
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -52,7 +53,9 @@ def _token_response(user: User) -> TokenResponse:
 
 
 @router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
-async def register(body: RegisterRequest) -> TokenResponse:
+async def register(body: RegisterRequest, request: Request) -> TokenResponse:
+    if (wait := rate_limit.register_per_ip.hit(rate_limit.client_ip(request))) is not None:
+        raise rate_limit.too_many_requests(wait, "Too many sign-ups from this network.")
     try:
         user = await user_store.create_user(body.name, body.email, body.password)
     except EmailAlreadyRegistered:
@@ -63,10 +66,19 @@ async def register(body: RegisterRequest) -> TokenResponse:
 
 
 @router.post("/login", response_model=TokenResponse)
-async def login(body: LoginRequest) -> TokenResponse:
+async def login(body: LoginRequest, request: Request) -> TokenResponse:
+    ip = rate_limit.client_ip(request)
+    if (wait := rate_limit.login_per_ip.hit(ip)) is not None:
+        raise rate_limit.too_many_requests(wait, "Too many sign-in attempts.")
+    # Failures are counted per (IP, email): see rate_limit.py for why not per email alone.
+    failure_key = f"{ip}|{body.email.strip().lower()}"
+    if (wait := rate_limit.login_failures.blocked(failure_key)) is not None:
+        raise rate_limit.too_many_requests(wait, "Too many failed sign-in attempts for this account.")
     user = await user_store.verify_credentials(body.email, body.password)
     if user is None:
+        rate_limit.login_failures.record(failure_key)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect email or password.")
+    rate_limit.login_failures.reset(failure_key)
     return _token_response(user)
 
 
@@ -90,6 +102,8 @@ async def update_profile(
 async def ws_ticket(current_user: User = Depends(get_current_user)) -> WsTicketResponse:
     """Short-lived, single-use credential for opening the chat WebSocket -
     see auth.py for why the JWT itself never goes in the WS URL."""
+    if (wait := rate_limit.ws_ticket_per_user.hit(current_user.id)) is not None:
+        raise rate_limit.too_many_requests(wait, "Too many connection attempts.")
     return WsTicketResponse(ticket=issue_ws_ticket(current_user))
 
 
