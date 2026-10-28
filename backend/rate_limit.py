@@ -1,28 +1,33 @@
 """
-In-memory sliding-window rate limiting - no extra dependency.
+Sliding-window rate limiting.
 
 Why it exists: every chat message can cost real money (OpenAI tokens plus up
 to ~6 SerpAPI calls), and login/register would otherwise allow unthrottled
-password guessing. Limits are held in this process's memory, like the
-WebSocket tickets in auth.py, so with several backend workers each one
-counts separately - move to Redis before scaling out.
+password guessing.
+
+Where the counters live is shared_state.py's job: in this process's memory by
+default, or in Redis when REDIS_URL is set - which makes the limits hold
+across every worker and across restarts. If Redis is configured but errors,
+calls fall back to in-memory counting rather than failing or going unlimited.
 
 Two ways to use a limiter:
-- hit(key): check-and-count in one step (a request that is allowed counts).
+- hit(key): check-and-count in one atomic step (a request that is allowed counts).
 - blocked(key) / record(key) / reset(key): check without counting, count
   separately - for "N FAILED attempts" style limits, where only failures
   should count and a success clears the slate.
+
+What this can't do: a distributed attack from many IPs sails under per-IP
+limits. That needs a firewall/CDN in front of the app, not app code.
 """
 
 from __future__ import annotations
 
 import math
 import os
-import time
-from collections import deque
-from collections.abc import Callable
 
 from fastapi import HTTPException, Request, status
+
+import shared_state
 
 
 def _int_env(name: str, default: int) -> int:
@@ -33,59 +38,38 @@ def _int_env(name: str, default: int) -> int:
 
 
 class SlidingWindowLimiter:
-    """Allows at most `limit` events per `window_seconds` for each key."""
+    """Allows at most `limit` events per `window_seconds` for each key.
 
-    def __init__(self, limit: int, window_seconds: float, clock: Callable[[], float] = time.monotonic) -> None:
+    `name` namespaces its counters in the shared store. Pass `store` only to
+    pin a specific backend (tests do); otherwise whatever shared_state has
+    configured is used at call time."""
+
+    def __init__(self, name: str, limit: int, window_seconds: float, store=None) -> None:
+        self.name = name
         self.limit = limit
         self.window = window_seconds
-        self._clock = clock
-        self._hits: dict[str, deque[float]] = {}
-        self._ops = 0
+        self._store = store
 
-    def _live(self, key: str) -> deque[float] | None:
-        """The key's timestamps with expired ones dropped (None if it has none)."""
-        hits = self._hits.get(key)
-        if hits is None:
-            return None
-        cutoff = self._clock() - self.window
-        while hits and hits[0] <= cutoff:
-            hits.popleft()
-        if not hits:
-            del self._hits[key]
-            return None
-        return hits
+    @property
+    def store(self):
+        return self._store or shared_state.backends.limiter
 
-    def blocked(self, key: str) -> float | None:
+    async def blocked(self, key: str) -> float | None:
         """Seconds until `key` may act again, or None if it may act now. Doesn't count."""
-        hits = self._live(key)
-        if hits is None or len(hits) < self.limit:
-            return None
-        return max(0.0, hits[0] + self.window - self._clock())
+        return await self.store.blocked(self.name, key, self.limit, self.window)
 
-    def record(self, key: str) -> None:
-        self._hits.setdefault(key, deque()).append(self._clock())
-        self._ops += 1
-        if self._ops % 500 == 0:
-            self._sweep()
+    async def record(self, key: str) -> None:
+        await self.store.record(self.name, key, self.window)
 
-    def hit(self, key: str) -> float | None:
+    async def hit(self, key: str) -> float | None:
         """Counts one event. Returns None if allowed, else seconds to wait (and doesn't count)."""
-        retry_after = self.blocked(key)
-        if retry_after is None:
-            self.record(key)
-        return retry_after
+        return await self.store.hit(self.name, key, self.limit, self.window)
 
-    def reset(self, key: str) -> None:
-        self._hits.pop(key, None)
+    async def reset(self, key: str) -> None:
+        await self.store.reset(self.name, key)
 
-    def clear(self) -> None:
-        self._hits.clear()
-
-    def _sweep(self) -> None:
-        # Keys that are never touched again would otherwise live forever
-        # (e.g. one-off IPs) - drop the fully expired ones now and then.
-        for key in list(self._hits):
-            self._live(key)
+    async def clear(self) -> None:
+        await self.store.clear(self.name)
 
 
 def client_ip(request: Request) -> str:
@@ -121,16 +105,18 @@ def too_many_requests(retry_after: float, message: str) -> HTTPException:
 # Auth: per client IP. Failed logins are counted per (IP, email) rather than per
 # email alone, so a stranger can't lock a victim out of their own account just
 # by guessing at it; the per-IP cap covers one machine spraying many accounts.
-login_per_ip = SlidingWindowLimiter(limit=10, window_seconds=5 * 60)
-login_failures = SlidingWindowLimiter(limit=5, window_seconds=15 * 60)
-register_per_ip = SlidingWindowLimiter(limit=5, window_seconds=60 * 60)
-ws_ticket_per_user = SlidingWindowLimiter(limit=30, window_seconds=60)
+login_per_ip = SlidingWindowLimiter("login_ip", limit=10, window_seconds=5 * 60)
+login_failures = SlidingWindowLimiter("login_fail", limit=5, window_seconds=15 * 60)
+register_per_ip = SlidingWindowLimiter("register_ip", limit=5, window_seconds=60 * 60)
+ws_ticket_per_user = SlidingWindowLimiter("ws_ticket", limit=30, window_seconds=60)
 
 # Chat: per user, since each message can spend OpenAI + SerpAPI quota.
 # Tunable via env without a code change.
 CHAT_MESSAGES_PER_MINUTE = _int_env("CHAT_MESSAGES_PER_MINUTE", 15)
 CHAT_MESSAGES_PER_DAY = _int_env("CHAT_MESSAGES_PER_DAY", 200)
-chat_per_minute = SlidingWindowLimiter(limit=CHAT_MESSAGES_PER_MINUTE, window_seconds=60)
-chat_per_day = SlidingWindowLimiter(limit=CHAT_MESSAGES_PER_DAY, window_seconds=24 * 60 * 60)
+chat_per_minute = SlidingWindowLimiter("chat_minute", limit=CHAT_MESSAGES_PER_MINUTE, window_seconds=60)
+chat_per_day = SlidingWindowLimiter("chat_day", limit=CHAT_MESSAGES_PER_DAY, window_seconds=24 * 60 * 60)
 MAX_MESSAGE_CHARS = _int_env("CHAT_MAX_MESSAGE_CHARS", 2000)
+# Per PROCESS (each worker counts its own sockets): what actually costs money is
+# messages, and those are limited globally above.
 MAX_SOCKETS_PER_USER = _int_env("CHAT_MAX_SOCKETS_PER_USER", 5)

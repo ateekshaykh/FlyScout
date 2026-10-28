@@ -5,6 +5,7 @@ import pytest
 from fastapi import HTTPException
 
 import auth
+import shared_state
 from users import User
 
 USER = User(id="u-1", name="Ada", email="ada@example.com", token_version=0)
@@ -19,7 +20,6 @@ def db(monkeypatch):
         return rows.get(user_id)
 
     monkeypatch.setattr(auth.user_store, "get_by_id", get_by_id)
-    auth._ws_tickets.clear()
     return rows
 
 
@@ -106,7 +106,7 @@ class FakeWS:
 
 
 async def test_ticket_is_single_use(db):
-    ticket = auth.issue_ws_ticket(USER)
+    ticket = await auth.issue_ws_ticket(USER)
     assert (await auth.get_user_from_websocket(FakeWS(ticket))).id == "u-1"
     assert await auth.get_user_from_websocket(FakeWS(ticket)) is None
 
@@ -120,14 +120,15 @@ async def test_jwt_is_not_accepted_as_ticket(db):
     assert await auth.get_user_from_websocket(FakeWS(auth.create_access_token(USER))) is None
 
 
-async def test_expired_ticket_rejected(db, monkeypatch):
-    ticket = auth.issue_ws_ticket(USER)
-    real = auth.time.monotonic()
-    monkeypatch.setattr(auth.time, "monotonic", lambda: real + auth.WS_TICKET_TTL_SECONDS + 1)
+async def test_expired_ticket_rejected(db):
+    now = [1000.0]
+    shared_state.backends.tickets = shared_state.MemoryTicketStore(clock=lambda: now[0])
+    ticket = await auth.issue_ws_ticket(USER)
+    now[0] += auth.WS_TICKET_TTL_SECONDS + 1
     assert await auth.get_user_from_websocket(FakeWS(ticket)) is None
 
 
 async def test_ticket_rejected_if_user_revoked_after_issue(db):
-    ticket = auth.issue_ws_ticket(USER)
+    ticket = await auth.issue_ws_ticket(USER)
     db[USER.id] = User(id="u-1", name="Ada", email="ada@example.com", token_version=1)
     assert await auth.get_user_from_websocket(FakeWS(ticket)) is None

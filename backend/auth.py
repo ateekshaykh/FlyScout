@@ -16,13 +16,12 @@ from __future__ import annotations
 
 import datetime
 import os
-import secrets
-import time
 
 import jwt
 from fastapi import Depends, HTTPException, WebSocket, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+import shared_state
 from users import User, user_store
 
 ALGORITHM = "HS256"
@@ -92,21 +91,15 @@ async def get_current_user(
 
 
 # --- WebSocket auth: single-use tickets --------------------------------------
-# Held in this process's memory, so with multiple backend workers a ticket
-# must be redeemed by the worker that issued it - move this to Redis/Postgres
-# before scaling out.
+# Where tickets live (this process, or Redis shared by every worker) is
+# shared_state's concern - see there.
 
 WS_TICKET_TTL_SECONDS = 30
-_ws_tickets: dict[str, tuple[User, float]] = {}  # ticket -> (user, expires_at monotonic)
 
 
-def issue_ws_ticket(user: User) -> str:
-    now = time.monotonic()
-    for stale in [t for t, (_, exp) in _ws_tickets.items() if exp <= now]:
-        del _ws_tickets[stale]
-    ticket = secrets.token_urlsafe(32)
-    _ws_tickets[ticket] = (user, now + WS_TICKET_TTL_SECONDS)
-    return ticket
+async def issue_ws_ticket(user: User) -> str:
+    claim = shared_state.TicketClaim(user_id=user.id, token_version=user.token_version)
+    return await shared_state.backends.tickets.issue(claim, WS_TICKET_TTL_SECONDS)
 
 
 async def get_user_from_websocket(websocket: WebSocket) -> User | None:
@@ -114,12 +107,14 @@ async def get_user_from_websocket(websocket: WebSocket) -> User | None:
     close the socket). Redeeming consumes the ticket, so a URL that leaks
     into a log can't be replayed."""
     ticket = websocket.query_params.get("ticket")
-    entry = _ws_tickets.pop(ticket, None) if ticket else None
-    if entry is None or entry[1] <= time.monotonic():
+    if not ticket:
+        return None
+    claim = await shared_state.backends.tickets.redeem(ticket)
+    if claim is None:
         return None
     # The ticket was minted moments ago from a validated token, but the user
     # could have been revoked in between - re-check.
-    user = await user_store.get_by_id(entry[0].id)
-    if user is None or user.token_version != entry[0].token_version:
+    user = await user_store.get_by_id(claim.user_id)
+    if user is None or user.token_version != claim.token_version:
         return None
     return user

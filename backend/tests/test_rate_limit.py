@@ -7,8 +7,9 @@ import auth
 import auth_routes
 import main
 import rate_limit
-from rate_limit import SlidingWindowLimiter
+import shared_state
 from preferences import Preferences
+from rate_limit import SlidingWindowLimiter
 from users import User
 
 USER = User(id="u-1", name="Ada", email="ada@example.com")
@@ -22,66 +23,48 @@ class Clock:
         return self.now
 
 
-# --- the limiter itself --------------------------------------------------------
+def limiter(limit, window, clock=None):
+    """A limiter pinned to its own in-memory store (with a fake clock)."""
+    return SlidingWindowLimiter("t", limit, window, store=shared_state.MemoryLimiterStore(clock or Clock()))
 
 
-def test_allows_up_to_limit_then_blocks_with_retry_after():
+# --- the limiter API (the store behaviours themselves are in test_shared_state.py) ---
+
+
+async def test_allows_up_to_limit_then_blocks_with_retry_after():
     clock = Clock()
-    limiter = SlidingWindowLimiter(3, 60, clock)
-    assert [limiter.hit("k") for _ in range(3)] == [None, None, None]
+    lim = limiter(3, 60, clock)
+    assert [await lim.hit("k") for _ in range(3)] == [None, None, None]
     clock.now += 20
-    assert limiter.hit("k") == pytest.approx(40)  # oldest hit (t=0) expires at t=60
+    assert await lim.hit("k") == pytest.approx(40)  # oldest hit (t=0) expires at t=60
 
 
-def test_window_slides():
-    clock = Clock()
-    limiter = SlidingWindowLimiter(2, 60, clock)
-    limiter.hit("k")
-    clock.now += 30
-    limiter.hit("k")
-    assert limiter.hit("k") is not None
-    clock.now += 31  # first hit is now 61s old; second is 31s old
-    assert limiter.hit("k") is None
-    assert limiter.hit("k") is not None
-
-
-def test_blocked_rejected_calls_do_not_extend_the_block():
-    clock = Clock()
-    limiter = SlidingWindowLimiter(1, 60, clock)
-    limiter.hit("k")
-    for _ in range(5):
-        clock.now += 10
-        assert limiter.hit("k") is not None
-    clock.now += 11  # 61s after the one counted hit
-    assert limiter.hit("k") is None
-
-
-def test_keys_are_independent():
-    limiter = SlidingWindowLimiter(1, 60, Clock())
-    assert limiter.hit("a") is None
-    assert limiter.hit("b") is None
-    assert limiter.hit("a") is not None
-
-
-def test_blocked_does_not_count_and_reset_clears():
-    limiter = SlidingWindowLimiter(2, 60, Clock())
+async def test_blocked_does_not_count_and_reset_clears():
+    lim = limiter(2, 60)
     for _ in range(10):
-        assert limiter.blocked("k") is None  # checking never consumes
-    limiter.record("k")
-    limiter.record("k")
-    assert limiter.blocked("k") is not None
-    limiter.reset("k")
-    assert limiter.blocked("k") is None
+        assert await lim.blocked("k") is None  # checking never consumes
+    await lim.record("k")
+    await lim.record("k")
+    assert await lim.blocked("k") is not None
+    await lim.reset("k")
+    assert await lim.blocked("k") is None
 
 
-def test_sweep_drops_expired_keys():
-    clock = Clock()
-    limiter = SlidingWindowLimiter(5, 60, clock)
-    for i in range(10):
-        limiter.record(f"ip-{i}")
-    clock.now += 61
-    limiter._sweep()
-    assert limiter._hits == {}
+async def test_limiters_with_different_names_do_not_share_counters():
+    store = shared_state.MemoryLimiterStore(Clock())
+    a, b = SlidingWindowLimiter("a", 1, 60, store=store), SlidingWindowLimiter("b", 1, 60, store=store)
+    assert await a.hit("k") is None
+    assert await b.hit("k") is None  # same key, different limiter
+    assert await a.hit("k") is not None
+    await a.clear()
+    assert await a.hit("k") is None and await b.hit("k") is not None  # clear() only touches its own
+
+
+async def test_unpinned_limiters_follow_whatever_backend_is_configured():
+    lim = SlidingWindowLimiter("follow", 1, 60)
+    assert await lim.hit("k") is None and await lim.hit("k") is not None
+    shared_state.reset()  # a new backend is picked up at call time, not import time
+    assert await lim.hit("k") is None
 
 
 def test_human_wait():
@@ -110,16 +93,7 @@ def test_client_ip_ignores_forwarded_header_unless_trusted(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def fresh_limiters():
-    for limiter in (
-        rate_limit.login_per_ip,
-        rate_limit.login_failures,
-        rate_limit.register_per_ip,
-        rate_limit.ws_ticket_per_user,
-        rate_limit.chat_per_minute,
-        rate_limit.chat_per_day,
-    ):
-        limiter.clear()
+def fresh_sockets():
     main._open_sockets.clear()
 
 
@@ -227,7 +201,7 @@ def chat(monkeypatch):
 
 
 async def test_chat_messages_over_the_minute_cap_are_refused_not_run(chat, monkeypatch):
-    monkeypatch.setattr(rate_limit, "chat_per_minute", SlidingWindowLimiter(2, 60))
+    monkeypatch.setattr(rate_limit, "chat_per_minute", SlidingWindowLimiter("chat_minute", 2, 60))
     ws = FakeWebSocket(["one", "two", "three", "four"])
     await main._run_chat_loop(ws, USER, chat_id="c1")
 
@@ -238,7 +212,7 @@ async def test_chat_messages_over_the_minute_cap_are_refused_not_run(chat, monke
 
 
 async def test_daily_cap_message_wins_and_connection_survives(chat, monkeypatch):
-    monkeypatch.setattr(rate_limit, "chat_per_day", SlidingWindowLimiter(1, 86400))
+    monkeypatch.setattr(rate_limit, "chat_per_day", SlidingWindowLimiter("chat_day", 1, 86400))
     ws = FakeWebSocket(["one", "two"])
     await main._run_chat_loop(ws, USER, chat_id="c1")
     assert chat == ["one"]
@@ -250,7 +224,7 @@ async def test_oversized_message_is_refused_and_not_counted(chat):
     await main._run_chat_loop(ws, USER, chat_id="c1")
     assert chat == ["ok"]
     assert "too long" in ws.sent[0]["text"]
-    assert rate_limit.chat_per_minute.blocked(USER.id) is None  # only the real message counted
+    assert await rate_limit.chat_per_minute.blocked(USER.id) is None  # only the real message counted
 
 
 def test_socket_cap_rejects_extra_connections_and_frees_slots(monkeypatch):

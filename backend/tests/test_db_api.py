@@ -11,7 +11,6 @@ import auth
 import auth_routes
 import chats_routes
 import preferences_routes
-import rate_limit
 
 PW = "correct-horse-battery"
 
@@ -25,8 +24,6 @@ async def api(db, monkeypatch):
         (preferences_routes, "preference_store", db.prefs),
     ):
         monkeypatch.setattr(module, name, store)
-    for limiter in (rate_limit.login_per_ip, rate_limit.login_failures, rate_limit.register_per_ip, rate_limit.ws_ticket_per_user):
-        limiter.clear()
 
     app = FastAPI()
     for router in (auth_routes.router, chats_routes.router, preferences_routes.router):

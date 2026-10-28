@@ -27,6 +27,7 @@ from openai.types.responses import ResponseTextDeltaEvent
 
 from agent import build_agent
 import rate_limit
+import shared_state
 from airport_lookup import airport_lookup
 from auth import get_user_from_websocket
 from auth_routes import router as auth_router
@@ -52,13 +53,15 @@ async def lifespan(app: FastAPI):
     await user_store.connect()
     await chat_store.connect()
     await preference_store.connect()
-    logger.info("Loaded airport_lookup index; connected to Postgres (user_store, chat_store, preference_store)")
+    backend = await shared_state.configure(os.environ.get("REDIS_URL"))
+    logger.info("Loaded airport_lookup index; connected to Postgres (user_store, chat_store, preference_store); rate limits and tickets in %s", backend)
     try:
         yield
     finally:
         await user_store.close()
         await chat_store.close()
         await preference_store.close()
+        await shared_state.close()
         flush_tracing()
 
 
@@ -134,8 +137,8 @@ async def _run_chat_loop(websocket: WebSocket, user: User, chat_id: str | None) 
                     }
                 )
                 continue
-            minute_wait = rate_limit.chat_per_minute.blocked(user.id)
-            day_wait = rate_limit.chat_per_day.blocked(user.id)
+            minute_wait = await rate_limit.chat_per_minute.blocked(user.id)
+            day_wait = await rate_limit.chat_per_day.blocked(user.id)
             if minute_wait is not None or day_wait is not None:
                 if day_wait is not None:
                     text = f"You've reached today's message limit - you can send more in {rate_limit.human_wait(day_wait)}."
@@ -144,8 +147,8 @@ async def _run_chat_loop(websocket: WebSocket, user: User, chat_id: str | None) 
                 logger.info("Chat rate limit hit (user=%s)", user.email)
                 await websocket.send_json({"type": "error", "text": text})
                 continue
-            rate_limit.chat_per_minute.record(user.id)
-            rate_limit.chat_per_day.record(user.id)
+            await rate_limit.chat_per_minute.record(user.id)
+            await rate_limit.chat_per_day.record(user.id)
 
             try:
                 # First message of a brand-new chat - create its row now (not

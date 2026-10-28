@@ -30,8 +30,20 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      # A real Redis too, so the shared-state tests run against it as well as
+      # against the in-process fake (see backend/tests/test_shared_state.py).
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
       DATABASE_URL: postgresql://flightapp:flightapp_dev_password@localhost:5432/flight_assistant
+      REDIS_URL: redis://localhost:6379/0
     defaults:
       run:
         working-directory: backend

@@ -14,12 +14,36 @@ services:
     volumes:
       - flight_assistant_pgdata:/var/lib/postgresql/data
 
+  # Shared state for rate limits and WebSocket tickets, so they hold across
+  # every backend worker and survive restarts (see backend/shared_state.py).
+  # Optional: without REDIS_URL the backend keeps that state in its own memory.
+  redis:
+    image: redis:7-alpine
+    container_name: flyscout-redis
+    restart: unless-stopped
+    # Snapshot to disk at most once a minute (if anything changed): losing a
+    # minute of counters in a crash is harmless, but a restart shouldn't
+    # forget everyone's sign-in attempts.
+    command: ["redis-server", "--save", "60", "1"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - flyscout_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   backend:
     build: ./backend
     container_name: flyscout-backend
     restart: unless-stopped
     depends_on:
-      - postgres
+      postgres:
+        condition: service_started
+      redis:
+        condition: service_healthy
     env_file:
       - ./backend/.env
     environment:
@@ -28,6 +52,8 @@ services:
       # container) - "postgres" here is the other service's name above,
       # which Docker's internal DNS resolves for us.
       DATABASE_URL: postgresql://flightapp:flightapp_dev_password@postgres:5432/flight_assistant
+      # Same idea for Redis: "redis" is the service name above.
+      REDIS_URL: redis://redis:6379/0
     ports:
       - "8000:8000"
 
@@ -44,3 +70,4 @@ services:
 
 volumes:
   flight_assistant_pgdata:
+  flyscout_redis_data:

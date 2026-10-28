@@ -106,8 +106,6 @@ def h(monkeypatch):
     monkeypatch.setattr(main, "build_agent", build_agent)
     monkeypatch.setattr(main, "chat_store", store)
     monkeypatch.setattr(main.Runner, "run_streamed", staticmethod(harness.run_streamed))
-    for limiter in (rate_limit.chat_per_minute, rate_limit.chat_per_day):
-        limiter.clear()
     return harness
 
 

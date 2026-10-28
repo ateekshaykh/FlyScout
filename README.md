@@ -105,27 +105,39 @@ click through to book on the real seller's own site. Built on the
   - **WebSocket auth**: the JWT never goes in the WebSocket URL (URLs end up
     in logs). The frontend first calls `POST /api/auth/ws-ticket` for a
     30-second, single-use ticket and connects with `?ticket=`. Tickets live in
-    backend memory, so running several backend workers would need them moved
-    to a shared store.
-- **Rate limiting** ([backend/rate_limit.py](backend/rate_limit.py)): in-memory
-  sliding-window limits, no extra dependency. Every chat message can spend
-  OpenAI and SerpAPI quota, and login would otherwise allow unthrottled
-  password guessing. Over a limit the API answers `429` with a `Retry-After`
-  header, and the chat replies with an error notice and keeps the socket open.
+    Redis when `REDIS_URL` is set (redeemed with one atomic `GETDEL`, so a
+    ticket works exactly once even across workers), else in backend memory.
+- **Rate limiting** ([backend/rate_limit.py](backend/rate_limit.py)): sliding-window
+  limits. Every chat message can spend OpenAI and SerpAPI quota, and login
+  would otherwise allow unthrottled password guessing. Over a limit the API
+  answers `429` with a `Retry-After` header, and the chat replies with an error
+  notice and keeps the socket open.
   - Sign-in: 10 attempts per 5 min per IP, and 5 *failed* attempts per 15 min
     per (IP, email) - keyed on the pair so a stranger can't lock someone out
     of their own account. Registration: 5 per hour per IP. WebSocket tickets:
     30 per minute per user.
   - Chat, per user: 15 messages per minute and 200 per day, messages over
-    2,000 characters refused, and at most 5 open sockets (close code `4429`).
-    These four are tunable via `CHAT_MESSAGES_PER_MINUTE`,
+    2,000 characters refused, and at most 5 open sockets per backend process
+    (close code `4429`). These are tunable via `CHAT_MESSAGES_PER_MINUTE`,
     `CHAT_MESSAGES_PER_DAY`, `CHAT_MAX_MESSAGE_CHARS` and
     `CHAT_MAX_SOCKETS_PER_USER` in `backend/.env`.
-  - Counters live in each process's memory (a restart resets them, and several
-    backend workers would each count separately) - move them to Redis before
-    scaling out. Behind a reverse proxy set `TRUST_PROXY_HEADERS=1` so the real
-    client IP is read from `X-Forwarded-For` - only if the proxy overwrites
-    that header, or callers could spoof their way past the per-IP limits.
+  - Behind a reverse proxy set `TRUST_PROXY_HEADERS=1` so the real client IP is
+    read from `X-Forwarded-For` - only if the proxy overwrites that header, or
+    callers could spoof their way past the per-IP limits.
+  - A distributed attack from many IPs gets under per-IP limits by design;
+    that needs a firewall or CDN in front of the app, not app code.
+- **Shared state: Redis or memory** ([backend/shared_state.py](backend/shared_state.py)):
+  rate-limit counters and the single-use WebSocket tickets live in Redis when
+  `REDIS_URL` is set (`docker compose up -d redis`), so they hold across every
+  backend worker and survive restarts - five failed sign-ins split across two
+  workers still lock the account. Without `REDIS_URL` they live in the
+  process's own memory, which is fine for one worker but resets on restart.
+  If Redis is configured but goes down, each call falls back to in-memory
+  counting (logged, at most once a minute) instead of failing or switching the
+  limits off, and it rejoins Redis on its own when it's back. Redis only ever
+  sees hashed keys - never an IP address, email or ticket in plaintext. The
+  per-process socket cap is the one limit that stays per worker; the message
+  limits that actually cost money are global.
 - **Tracing** ([backend/tracing.py](backend/tracing.py)): optional Langfuse tracing via
   OpenTelemetry. Every agent run, tool call, and handoff shows up
   automatically when configured; opt-in - no keys set, tracing is silently
@@ -146,7 +158,7 @@ click through to book on the real seller's own site. Built on the
   Clicking "Compare sellers" on any card (`get_reseller_options`) costs
   **nothing extra** against this quota - see "Compare sellers" under
   Architecture.
-- **Docker** — for local Postgres ([docker-compose.yml](docker-compose.yml) at the project root); optionally the backend and frontend too, see "run everything in Docker" below.
+- **Docker** — for local Postgres (and optionally Redis, see "Shared state" under Architecture) ([docker-compose.yml](docker-compose.yml) at the project root); optionally the backend and frontend too, see "run everything in Docker" below.
 - **Node.js** — for the `web/` frontend (unless you're running it via Docker instead).
 - **Langfuse account** (optional) — free at [cloud.langfuse.com](https://cloud.langfuse.com). Skip it
   and tracing is just disabled.
@@ -163,7 +175,7 @@ pip install -r requirements.txt
 # 2. Local Postgres (just this one service - see "run everything in
 # Docker" below if you want the backend/frontend containerized too)
 cd ..
-docker compose up -d postgres
+docker compose up -d postgres        # add redis for shared rate limits: docker compose up -d postgres redis
 
 # 3. Environment variables
 cd backend
@@ -244,7 +256,7 @@ npm test          # Vitest + Testing Library (jsdom)
 
 ### Or: run everything in Docker
 
-`docker-compose.yml` has all three pieces - `postgres`, `backend`
+`docker-compose.yml` has all four pieces - `postgres`, `redis`, `backend`
 ([backend/Dockerfile](backend/Dockerfile)), and `frontend`
 ([web/Dockerfile](web/Dockerfile), a static build served by nginx) - if you'd
 rather not run Python or Node locally at all. Both app images bake in
@@ -252,7 +264,7 @@ whatever's on disk at build time, so do steps 1-5 above first (`backend/.env`
 filled in, and the semantic-search index built) if you haven't, then:
 
 ```bash
-docker compose up -d --build   # builds+starts all three containers
+docker compose up -d --build   # builds+starts all four containers
 ```
 
 Open **http://localhost:5173** same as the non-Docker flow - that port now
@@ -276,8 +288,8 @@ docker compose up -d --build frontend
 Logs / stop:
 
 ```bash
-docker compose logs -f backend    # or: frontend, postgres
-docker compose down                # stops all three, keeps the DB volume
+docker compose logs -f backend    # or: frontend, postgres, redis
+docker compose down                # stops all four, keeps the DB and Redis volumes
 ```
 
 Mix-and-match works too - e.g. `docker compose up -d postgres backend` plus
@@ -292,6 +304,7 @@ backend/
   agent.py           builds the Agent - instructions, model, tool wiring
   auth.py            JWT issue/verify/revoke, single-use WebSocket tickets
   rate_limit.py      sliding-window limiters + the app's limits (see Architecture)
+  shared_state.py    memory/Redis backends for rate-limit counters and WS tickets
   auth_routes.py      /api/auth/register, /login, /me (GET + PATCH), /ws-ticket, /logout-all
   users.py           Postgres-backed user accounts (bcrypt)
   chats.py           Postgres-backed chat history (display-only - see Architecture)
@@ -316,5 +329,5 @@ web/
   src/lib/           api client, auth + toast providers (and their hooks), flight-card formatting helpers
   Dockerfile         build the Vite app, serve it via nginx
   nginx.conf         SPA fallback (routes like /login -> index.html)
-docker-compose.yml   postgres (user accounts) + backend + frontend
+docker-compose.yml   postgres + redis + backend + frontend
 ```
