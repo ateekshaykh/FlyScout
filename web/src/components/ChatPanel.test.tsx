@@ -448,3 +448,69 @@ describe("resuming a chat", () => {
     expect(api.getChatMessages).not.toHaveBeenCalled()
   })
 })
+
+
+// --- links are only ever real http(s) addresses ------------------------------------------------
+
+
+describe("link safety", () => {
+  it("lists only sellers with a real web URL, and says so when none qualify", async () => {
+    renderPanel()
+    const ws = await openedSocket()
+    act(() =>
+      ws.serverSend({
+        type: "reseller_options",
+        index: 1,
+        currency: "INR",
+        sellers: [
+          { book_with: "Evil", price: 100, url: "javascript:alert(document.cookie)", logo: null },
+          { book_with: "Fine", price: 200, url: "https://fine.example/book", logo: null },
+        ],
+      }),
+    )
+    expect(screen.getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["https://fine.example/book"])
+    expect(screen.queryByText("Evil")).not.toBeInTheDocument()
+
+    act(() =>
+      ws.serverSend({
+        type: "reseller_options",
+        index: 2,
+        currency: "INR",
+        sellers: [{ book_with: "Evil", price: 1, url: "data:text/html,x", logo: null }],
+      }),
+    )
+    expect(screen.getByText("No bookable sellers found for this flight.")).toBeInTheDocument()
+  })
+
+  it("strips javascript: links out of assistant replies (model output is untrusted)", async () => {
+    renderPanel()
+    const ws = await openedSocket()
+    act(() =>
+      ws.serverSend({
+        type: "text",
+        text: "[click me](javascript:alert(1)) and [data](data:text/html,x) and [fine](https://ok.example/page) and [rel](/local)",
+      }),
+    )
+    const hrefs = Array.from(document.querySelectorAll(".prose a")).map((a) => a.getAttribute("href"))
+    expect(hrefs).toEqual([null, null, "https://ok.example/page", null]) // only the https link kept an href
+    expect(document.querySelector('.prose a[href^="javascript" i]')).toBeNull()
+  })
+
+  it("assistant links open safely in a new tab", async () => {
+    renderPanel()
+    const ws = await openedSocket()
+    act(() => ws.serverSend({ type: "text", text: "see [the site](https://ok.example)" }))
+    const link = screen.getByRole("link", { name: "the site" })
+    expect(link).toHaveAttribute("target", "_blank")
+    expect(link).toHaveAttribute("rel", "noopener noreferrer")
+  })
+
+  it("a stored chat with a hostile booking link can't revive it from history either", async () => {
+    api.getChatMessages.mockResolvedValue([
+      { kind: "flights", text: null, payload: { outbound: null, flights: [flightCard({ booking_url: "javascript:alert(1)" })] }, tone: null },
+    ])
+    renderPanel({ chatId: "chat-1" })
+    expect(await screen.findByRole("button", { name: "Unavailable" })).toBeDisabled()
+    expect(screen.queryByRole("link")).not.toBeInTheDocument()
+  })
+})

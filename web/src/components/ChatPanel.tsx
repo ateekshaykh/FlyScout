@@ -7,6 +7,7 @@ import { IndianRupee, Plane, Repeat, Send, SlidersHorizontal, TrendingDown } fro
 import { FlightCard } from "@/components/FlightCard"
 import { Button } from "@/components/ui/button"
 import { API_BASE_URL, getChatMessages, getWsTicket, type StoredChatMessage } from "@/lib/api"
+import { safeExternalUrl } from "@/lib/safeUrl"
 import { useAuth } from "@/lib/auth-context"
 import {
   airlineDotColor,
@@ -418,7 +419,10 @@ export function ChatPanel({ chatId, onRouteUpdate, onChatMeta }: ChatPanelProps)
                   <ReactMarkdown
                     remarkPlugins={[remarkGfm]}
                     components={{
-                      a: (props) => <a {...props} target="_blank" rel="noopener noreferrer" className="text-primary" />,
+                      // Model output is untrusted: only http(s) links stay links.
+                      a: ({ href, ...props }) => (
+                        <a {...props} href={safeExternalUrl(href) ?? undefined} target="_blank" rel="noopener noreferrer" className="text-primary" />
+                      ),
                     }}
                   >
                     {item.text}
@@ -470,13 +474,19 @@ export function ChatPanel({ chatId, onRouteUpdate, onChatMeta }: ChatPanelProps)
             )
           }
           if (item.kind === "reseller-options") {
+            // A seller whose URL isn't a real http(s) address can't be linked to
+            // safely (see lib/safeUrl.ts), so it isn't listed.
+            const sellers = item.sellers.flatMap((seller) => {
+              const url = safeExternalUrl(seller.url)
+              return url ? [{ ...seller, url }] : []
+            })
             return (
               <div key={item.id} className="overflow-hidden rounded-2xl border border-border bg-card">
                 <p className="border-b border-border px-4 py-2.5 text-xs font-medium text-muted-foreground">
-                  Sellers for this flight, cheapest first:
+                  {sellers.length > 0 ? "Sellers for this flight, cheapest first:" : "No bookable sellers found for this flight."}
                 </p>
                 <div className="divide-y divide-border">
-                  {item.sellers.map((seller, i) => (
+                  {sellers.map((seller, i) => (
                     <a
                       key={`${seller.book_with}-${i}`}
                       href={seller.url}

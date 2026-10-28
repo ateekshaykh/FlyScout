@@ -22,8 +22,12 @@ src/
                  exports a component - keeps Vite fast-refresh working)
     toast.tsx / toast-context.ts  same split for the toast provider/useToast
     flights.ts   flight-card formatting (price/date/duration helpers)
+    safeUrl.ts   the only way a server/model-provided URL becomes a link (http(s) only)
     theme.ts     dark/light mode persistence
 vite-plugins/    site-meta.ts - injects the absolute-URL link-preview tags at build time
+tests/           deploy.test.ts - guards the nginx CSP/security headers and entrypoint script
+nginx.conf.template  rendered at container start (envsubst): SPA fallback + security headers
+docker-entrypoint.d/ 16-api-origins.envsh - derives the WebSocket origin from API_ORIGIN
 scripts/         generate-og-image.py - regenerates public/og-image.png + the touch icon
 ```
 

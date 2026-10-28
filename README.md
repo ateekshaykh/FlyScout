@@ -314,6 +314,41 @@ Mix-and-match works too - e.g. `docker compose up -d postgres backend` plus
 `npm run dev` in `web/` if you want to iterate on the frontend with hot
 reload while the backend runs in Docker.
 
+### Security headers and the Content-Security-Policy
+
+The login token is kept in the browser's `localStorage`, so the main risk to it
+is a script running on the page. Two layers guard against that:
+
+- **Nothing untrusted becomes a link.** Booking and seller URLs (from the server
+  and from stored chat history) and links in the assistant's replies are only
+  ever rendered when they are absolute `http(s)` URLs - never `javascript:`,
+  `data:` or relative ones (`web/src/lib/safeUrl.ts`). The backend refuses such a
+  redirect before it ever reaches the browser. Raw HTML in replies is never
+  rendered.
+- **The frontend container sends a strict CSP and security headers**
+  (`web/nginx.conf.template`): only the app's own scripts run (no inline, no
+  eval), no inline styles, the page may talk only to itself and your API, and it
+  can't be framed. So even a script that slipped in could not run or ship the
+  token to another host. The tests in `web/tests/deploy.test.ts` pin this down.
+
+The policy names the API's address, which differs per deployment, so set
+**`API_ORIGIN`** on the frontend container to the backend's public origin *as
+the browser reaches it* - it must match `VITE_API_BASE_URL` from the build
+(the WebSocket address is derived from it). The default is the local setup.
+
+```bash
+# docker-compose: reads API_ORIGIN from your shell or a .env next to the compose file
+API_ORIGIN=https://api.example.com docker compose up -d frontend
+# plain docker
+docker run -e API_ORIGIN=https://api.example.com -p 80:80 flyscout-web
+```
+
+These headers come from nginx, so they apply to the Docker image, not to the
+Vite dev server. `Strict-Transport-Security` belongs on whatever terminates TLS
+in front of the container. The planned next step for the token itself is an
+`httpOnly` cookie (JavaScript couldn't read it at all), which depends on serving
+the app and API from the same site - best decided once the domain is known.
+
 ### Link previews (Slack, iMessage, X, WhatsApp)
 
 `web/index.html` carries the title, description and Open Graph basics, and

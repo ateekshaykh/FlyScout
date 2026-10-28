@@ -1,0 +1,19 @@
+# Sourced (not executed) by the nginx image's entrypoint before it renders
+# /etc/nginx/templates, so what is exported here reaches envsubst.
+#
+# The browser calls the backend over HTTP(S) and over a WebSocket, and the
+# Content-Security-Policy has to allow both. Ask for ONE setting (API_ORIGIN, the
+# backend's public origin) and derive the WebSocket address from it, so the two
+# can't disagree.
+: "${API_ORIGIN:?API_ORIGIN must be set to the backend's public origin, e.g. https://api.example.com}"
+
+API_ORIGIN="${API_ORIGIN%/}" # tolerate a trailing slash
+case "$API_ORIGIN" in
+  https://*) API_WS_ORIGIN="wss://${API_ORIGIN#https://}" ;;
+  http://*) API_WS_ORIGIN="ws://${API_ORIGIN#http://}" ;;
+  *)
+    echo "16-api-origins: API_ORIGIN must start with http:// or https:// (got '$API_ORIGIN')" >&2
+    return 1 2>/dev/null || exit 1
+    ;;
+esac
+export API_ORIGIN API_WS_ORIGIN

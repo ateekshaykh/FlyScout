@@ -1,0 +1,44 @@
+# Rendered at container start by the nginx image (envsubst), so the policy below
+# can name this deployment's API address - see docker-entrypoint.d/16-api-origins.envsh.
+# ${API_ORIGIN} / ${API_WS_ORIGIN} are the only variables substituted; nginx's own
+# $uri etc. are left alone.
+
+server {
+    listen 80;
+    server_name _;
+    server_tokens off;
+
+    root /usr/share/nginx/html;
+    index index.html;
+
+    # --- Security headers --------------------------------------------------------
+    # `always` so they're on error pages too. Defined here at server level and NOT
+    # repeated in `location` blocks: nginx drops every inherited add_header the
+    # moment a location defines one of its own - so don't add one there without
+    # copying all of these across.
+    #
+    # The login token lives in localStorage, where any script running in the
+    # page's origin can read it. This policy is the second line of defence
+    # against that (the first is never rendering untrusted HTML or URLs):
+    #   script-src 'self'   only the app's own bundled JS runs - no inline
+    #                       scripts, no eval, no third-party script hosts
+    #   connect-src         the page may talk only to itself and the API, so a
+    #                       script that did slip in couldn't ship the token out
+    #   frame-ancestors     nobody may embed the app in a frame (clickjacking)
+    #   img-src https:      airline/seller logos come from Google's CDN
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https:; font-src 'self'; connect-src 'self' ${API_ORIGIN} ${API_WS_ORIGIN}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()" always;
+    add_header Cross-Origin-Opener-Policy "same-origin" always;
+    # Strict-Transport-Security belongs on whatever terminates TLS in front of
+    # this container (a header sent over plain HTTP is ignored by browsers).
+
+    # SPA fallback - react-router-dom (BrowserRouter) handles routes like
+    # /login client-side, so a direct load or refresh on those paths must still
+    # serve index.html rather than 404ing on a file that doesn't exist.
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}

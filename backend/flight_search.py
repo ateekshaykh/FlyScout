@@ -57,6 +57,7 @@ import logging
 import os
 import re
 from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 
 import httpx
 import serpapi
@@ -463,6 +464,18 @@ _CONTENT_ATTR_RE = re.compile(r"""content=(["'])(.*?)\1""", re.IGNORECASE)
 _URL_IN_CONTENT_RE = re.compile(r"""url=['"]?([^'"]+)""", re.IGNORECASE)
 
 
+def is_safe_web_url(url: str) -> bool:
+    """True only for an absolute http(s) URL with a host. Everything that ends
+    up as a link the user clicks must pass this: a `javascript:` or `data:` URL
+    in an href would run script in the app's own origin (and so could read the
+    login token), and a relative path is never a vendor's booking page."""
+    try:
+        parts = urlsplit(url.strip())
+    except ValueError:
+        return False
+    return parts.scheme.lower() in ("http", "https") and bool(parts.netloc)
+
+
 def _extract_redirect_url(response: httpx.Response) -> str | None:
     if response.status_code in (301, 302, 303, 307, 308):
         return response.headers.get("location")
@@ -503,10 +516,19 @@ async def _resolve_redirect(booking_request: dict) -> str | None:
                 content=booking_request["post_data"],
                 headers={"Content-Type": "application/x-www-form-urlencoded"},
             )
-    except httpx.HTTPError as e:
+    except (httpx.HTTPError, httpx.InvalidURL) as e:
+        # InvalidURL is NOT an HTTPError: httpx raises it itself when a response's
+        # Location header isn't a parseable URL (e.g. "javascript:..."), and
+        # letting it escape would fail the whole search over one bad redirect.
         logger.warning("Booking redirect POST failed: %s", e)
         return None
-    return _extract_redirect_url(response)
+    url = _extract_redirect_url(response)
+    if url is not None and not is_safe_web_url(url):
+        # Google's redirector only ever returns a vendor's https page. Anything
+        # else is refused rather than handed to the browser as a link.
+        logger.warning("Refusing a booking redirect that isn't an http(s) URL: %.80r", url)
+        return None
+    return url
 
 
 async def _resolve_booking_link(itinerary: dict, search_params: dict) -> tuple[dict | None, list[dict]]:

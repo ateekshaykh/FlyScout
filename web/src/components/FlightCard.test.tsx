@@ -162,3 +162,19 @@ describe("an outbound option awaiting the user's pick", () => {
     expect(onSelect).not.toHaveBeenCalled()
   })
 })
+
+describe("link safety", () => {
+  it.each(["javascript:alert(document.cookie)", "data:text/html,<script>alert(1)</script>", "//evil.example/x", "/relative", "JaVaScRiPt:alert(1)"])(
+    "never links to %s - the card shows Unavailable instead",
+    (hostile) => {
+      render(<FlightCard flight={flight({ booking_url: hostile })} />)
+      expect(screen.queryByRole("link")).not.toBeInTheDocument()
+      expect(screen.getByRole("button", { name: "Unavailable" })).toBeDisabled()
+    },
+  )
+
+  it("links to the normalized URL when it is safe", () => {
+    render(<FlightCard flight={flight({ booking_url: "  HTTPS://Vendor.Example/book?a=1  " })} />)
+    expect(screen.getByRole("link", { name: "Select" })).toHaveAttribute("href", "https://vendor.example/book?a=1")
+  })
+})

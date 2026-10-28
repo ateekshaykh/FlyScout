@@ -27,6 +27,18 @@ RUN npm run build
 
 FROM nginx:alpine
 COPY --from=build /app/dist /usr/share/nginx/html
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+
+# The nginx image renders everything in /etc/nginx/templates with envsubst at
+# start-up, and sources (and so must be able to execute) *.envsh scripts from
+# /docker-entrypoint.d first - together they let the Content-Security-Policy name
+# THIS deployment's API address without rebuilding the image.
+COPY nginx.conf.template /etc/nginx/templates/default.conf.template
+COPY --chmod=755 docker-entrypoint.d/16-api-origins.envsh /docker-entrypoint.d/16-api-origins.envsh
+
+# The backend's public origin, as the BROWSER reaches it - must match the
+# VITE_API_BASE_URL baked in at build time (above). The default is the
+# local/docker-compose setup. Example for a real deployment:
+#   docker run -e API_ORIGIN=https://api.example.com flyscout-web
+ENV API_ORIGIN=http://127.0.0.1:8000
 
 EXPOSE 80

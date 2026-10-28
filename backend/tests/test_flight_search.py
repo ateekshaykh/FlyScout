@@ -221,3 +221,88 @@ async def test_serpapi_client_is_built_once_and_searches_run_off_the_event_loop(
 def test_meta_refresh_without_a_usable_content_attribute_yields_no_url():
     for page in ('<meta http-equiv="refresh">', '<meta http-equiv="refresh" content="5">', '<meta name="viewport" content="width=device-width">'):
         assert fs._extract_redirect_url(_httpx.Response(200, text=page)) is None
+
+
+# --- only real web URLs ever become links ---------------------------------------------------
+
+
+import pytest as _pytest  # noqa: E402
+
+SAFE_URLS = [
+    "https://www.goindigo.in/book?x=1&y=2",
+    "http://staging.vendor.example/pay",
+    "HTTPS://WWW.EXAMPLE.COM/UPPER",
+    "  https://padded.example/x  ",
+    "https://user@host.example:8443/p?q=1#frag",
+]
+UNSAFE_URLS = [
+    "javascript:alert(document.cookie)",
+    "JaVaScRiPt:alert(1)",
+    "java\tscript:alert(1)",  # a tab inside the scheme is stripped by URL parsers
+    "  javascript:alert(1)",
+    "data:text/html,<script>alert(1)</script>",
+    "vbscript:msgbox(1)",
+    "file:///etc/passwd",
+    "ftp://files.example/x",
+    "//evil.example/protocol-relative",
+    "/just/a/path",
+    "https://",  # no host
+    "http:///no-host",
+    "http://[::1",  # malformed IPv6 host: the URL parser itself raises ValueError
+    "",
+    "   ",
+    "not a url",
+]
+
+
+@_pytest.mark.parametrize("url", SAFE_URLS)
+def test_real_web_urls_are_allowed(url):
+    assert fs.is_safe_web_url(url) is True
+
+
+@_pytest.mark.parametrize("url", UNSAFE_URLS)
+def test_script_data_relative_and_hostless_urls_are_refused(url):
+    assert fs.is_safe_web_url(url) is False
+
+
+@_pytest.mark.parametrize("hostile", ["javascript:alert(1)", "data:text/html,x", "//evil.example/x", "/relative"])
+async def test_a_hostile_redirect_is_never_turned_into_a_booking_link(monkeypatch, hostile):
+    _mock_http(monkeypatch, lambda request: _httpx.Response(302, headers={"location": hostile}))
+    assert await fs._resolve_redirect({"url": "https://g/x", "post_data": "p"}) is None
+
+
+async def test_a_hostile_meta_refresh_is_refused_too(monkeypatch):
+    page = '<meta content="0;url=\'javascript:alert(1)\'" http-equiv="refresh">'
+    _mock_http(monkeypatch, lambda request: _httpx.Response(200, text=page))
+    assert await fs._resolve_redirect({"url": "https://g/x", "post_data": "p"}) is None
+
+
+async def test_the_booking_link_falls_back_to_unavailable_not_to_a_hostile_url(monkeypatch):
+    async def booking_options(params):
+        return {"booking_options": [{"together": {"book_with": "Evil OTA", "price": 1, "booking_request": {"url": "https://g/evil", "post_data": "x"}}}]}
+
+    monkeypatch.setattr(fs, "_run_search", booking_options)
+    _mock_http(monkeypatch, lambda request: _httpx.Response(302, headers={"location": "javascript:alert(1)"}))
+    link, raw = await fs._resolve_booking_link({"booking_token": "t"}, {})
+    assert link is None and len(raw) == 1  # no link, but the other sellers' data is still kept
+
+
+async def test_seller_comparison_drops_a_hostile_seller_and_keeps_the_rest(monkeypatch):
+    def handler(request):
+        target = "javascript:alert(1)" if request.url.path.endswith("evil") else "https://vendor.example/ok"
+        return _httpx.Response(302, headers={"location": target})
+
+    _mock_http(monkeypatch, handler)
+    state = fs.SessionState(user_id="u")
+    state.search_params = {"currency": "INR"}
+    state.raw_booking_options = {
+        1: [
+            {"together": {"book_with": "Evil", "price": 100, "booking_request": {"url": "https://g/evil", "post_data": "x"}}},
+            {"together": {"book_with": "Fine", "price": 200, "booking_request": {"url": "https://g/fine", "post_data": "x"}}},
+        ]
+    }
+    from helpers import invoke_tool
+
+    await invoke_tool(fs.get_reseller_options, state, itinerary_number=1)
+    assert [s["book_with"] for s in state.reseller_options[1]] == ["Fine"]
+    assert state.reseller_options[1][0]["url"] == "https://vendor.example/ok"

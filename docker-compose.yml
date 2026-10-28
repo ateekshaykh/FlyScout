@@ -69,6 +69,12 @@ services:
     restart: unless-stopped
     depends_on:
       - backend
+    environment:
+      # Where the BROWSER reaches the backend (the Content-Security-Policy allows
+      # the page to talk to exactly this and itself - see web/nginx.conf.template).
+      # Must match VITE_API_BASE_URL baked into the build; the default is the
+      # local setup (backend published on the host's :8000).
+      API_ORIGIN: ${API_ORIGIN:-http://127.0.0.1:8000}
     ports:
       # Same port the Vite dev server uses, so "open localhost:5173" stays
       # correct whichever way you chose to run the frontend.

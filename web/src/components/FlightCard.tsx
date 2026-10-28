@@ -13,6 +13,7 @@ import {
   stopsLabel,
   type FlightCardData,
 } from "@/lib/flights"
+import { safeExternalUrl } from "@/lib/safeUrl"
 import { cn } from "@/lib/utils"
 
 /** Real airline logo (from Google's own CDN, via SerpAPI) when we have one
@@ -83,7 +84,10 @@ export function FlightCard({
   // styling - they differ only in the CTA area below (a plain note vs a
   // Select button).
   const isNotBookable = variant === "outbound-summary" || variant === "outbound-option"
-  const hasLink = Boolean(flight.booking_url)
+  // Only a real http(s) URL ever becomes a link - see lib/safeUrl.ts. Anything
+  // else (a hostile or malformed value) is treated like "no link available".
+  const bookingUrl = safeExternalUrl(flight.booking_url)
+  const hasLink = bookingUrl !== null
   // No color classes here - the default Button/buttonVariants() variant
   // already carries the gradient CTA styling; this just sets shape/spacing.
   const ctaClassName = "rounded-lg px-4 py-2"
@@ -214,7 +218,7 @@ export function FlightCard({
               </div>
               {hasLink ? (
                 <a
-                  href={flight.booking_url!}
+                  href={bookingUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className={cn(buttonVariants({ className: ctaClassName }))}
