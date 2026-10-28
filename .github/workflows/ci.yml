@@ -74,5 +74,6 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npx tsc -b
-      - run: npm test
+      # Enforces the coverage floor in web/vite.config.ts (lines, statements, functions, branches).
+      - run: npm run test:coverage
       - run: npm run build

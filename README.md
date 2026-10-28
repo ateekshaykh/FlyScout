@@ -245,7 +245,8 @@ pip install -r requirements-dev.txt
 pytest                 # add --cov for the coverage report
 
 # Frontend - from web/
-npm test          # Vitest + Testing Library (jsdom)
+npm test                 # Vitest + Testing Library (jsdom)
+npm run test:coverage    # with a coverage report (HTML in web/coverage/)
 ```
 
 - **Backend** (`backend/tests/`): the flight tools with SerpAPI stubbed, the
@@ -261,10 +262,12 @@ npm test          # Vitest + Testing Library (jsdom)
 - **Coverage** is ~99% (line + branch) and CI fails below the floor in
   `backend/.coveragerc`. It includes the app's real startup/shutdown against the
   throwaway database, and the optional tracing setup.
-- **Frontend** (`web/src/**/*.test.ts(x)`): formatting helpers, the auth
-  provider (session restore, 401 sign-out), `ChatPanel` driven through a fake
-  WebSocket (streaming, tickets, reconnect backoff), and the landing-page
-  animation components.
+- **Frontend** (`web/src/**/*.test.ts(x)`, ~97% line coverage, CI-enforced
+  floor in `web/vite.config.ts`): every page, the sidebar, both dialogs, the
+  flight card, the auth provider (session restore, 401 sign-out), `ChatPanel`
+  driven through a fake WebSocket (streaming, tickets, reconnect backoff),
+  `Dashboard`'s panel-remount logic, the API client, and the landing-page
+  animation components. shadcn/ui primitives in `components/ui/` are excluded.
 - **CI** (`.github/workflows/ci.yml`): every push and pull request runs the
   backend suite against a Postgres service, and the web lint, type-check,
   tests and build.

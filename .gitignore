@@ -9,3 +9,4 @@ __pycache__/
 backend/data/airport_index.npz
 .pytest_cache/
 .coverage
+web/coverage/

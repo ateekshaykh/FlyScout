@@ -25,15 +25,18 @@ export function authValue(overrides: Partial<AuthContextValue> = {}): AuthContex
 
 /** Renders `ui` inside everything the real app provides: auth, toasts, tooltips and a router. */
 export function renderApp(ui: ReactElement, { route = "/", auth = authValue() }: { route?: string; auth?: AuthContextValue } = {}) {
-  return render(
+  const wrap = (children: ReactElement) => (
     <AuthContext.Provider value={auth}>
       <ToastProvider>
         <TooltipProvider>
-          <MemoryRouter initialEntries={[route]}>{ui}</MemoryRouter>
+          <MemoryRouter initialEntries={[route]}>{children}</MemoryRouter>
         </TooltipProvider>
       </ToastProvider>
-    </AuthContext.Provider>,
+    </AuthContext.Provider>
   )
+  const view = render(wrap(ui))
+  // rerender keeps the same providers (and so the same router state) around the new UI.
+  return { ...view, rerender: (next: ReactElement) => view.rerender(wrap(next)) }
 }
 
 /** A promise you resolve or reject by hand - for asserting what the UI shows WHILE a request is pending. */

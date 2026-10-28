@@ -41,6 +41,7 @@ vi.mock("@/components/ChatPanel", async () => {
         return () => {
           probe.unmounts++
         }
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- mount/unmount only: this records each FRESH panel
       }, [])
       return <div data-testid="panel">{props.chatId ?? "new"}</div>
     },
