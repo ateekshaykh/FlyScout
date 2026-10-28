@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { useNavigate, useParams } from "react-router-dom"
+import { useLocation, useNavigate, useParams } from "react-router-dom"
 import { PanelLeft } from "lucide-react"
 
 import { ChatPanel } from "@/components/ChatPanel"
@@ -14,6 +14,33 @@ import { useDocumentTitle } from "@/lib/useDocumentTitle"
 // a 375px-wide phone, cutting off text mid-word.
 const MOBILE_BREAKPOINT = 768
 
+/** What the chat panel is currently showing. This - not the URL - is the
+ * source of truth for the panel, because the URL always lags a click by a
+ * render: deriving the panel's key from the URL made it remount for a
+ * moment under the OLD chat's id (re-fetching its history, opening a
+ * WebSocket) before landing on the right one. */
+interface PanelState {
+  /** React key: changing it remounts <ChatPanel>, closing its WebSocket and
+   * opening a fresh one - the backend hands out a brand-new chat session per
+   * connection, so that is what actually switching chats means server-side. */
+  key: string
+  /** The chat shown, or null for a blank new one. */
+  chatId: string | null
+  /** How many blank "new chat" panels there have been - two blank chats look
+   * identical in the URL, so this is what gives them different keys. */
+  newCount: number
+  /** Set when we've asked the router to move the URL (a click, or the panel
+   * announcing its own id) and it hasn't caught up yet. Holds the router
+   * location key at the time of the request. */
+  requestedAt: string | null
+}
+
+function openChat(prev: PanelState, chatId: string | null, requestedAt: string | null): PanelState {
+  return chatId
+    ? { key: chatId, chatId, newCount: prev.newCount, requestedAt }
+    : { key: `new-${prev.newCount + 1}`, chatId: null, newCount: prev.newCount + 1, requestedAt }
+}
+
 export default function Dashboard() {
   // The active chat lives in the URL (not just component state) so a page
   // reload - or sharing/bookmarking the URL - returns to the SAME chat,
@@ -21,65 +48,72 @@ export default function Dashboard() {
   // path means "new chat" (no id yet - the backend assigns one lazily, on
   // the first message; see ChatPanel's onChatMeta).
   const { chatId } = useParams<{ chatId: string }>()
+  const { key: locationKey } = useLocation()
   const navigate = useNavigate()
+  const urlChatId = chatId ?? null
 
   const [sidebarOpen, setSidebarOpen] = useState(
     () => typeof window !== "undefined" && window.innerWidth >= MOBILE_BREAKPOINT,
   )
-  // Only used to distinguish separate "New chat" clicks from each other -
-  // chatId is undefined for all of them, so it alone can't tell two blank
-  // chats apart (see the panelKey computation below).
-  const [chatKey, setChatKey] = useState(0)
   const [route, setRoute] = useState<RouteInfo | null>(null)
   // Bumped whenever a chat is created (or presumably updated) so the
   // sidebar's chat list knows to refetch, without prop-drilling the list
   // itself back up here.
   const [chatsVersion, setChatsVersion] = useState(0)
-  // The chat id (if any) the CURRENTLY MOUNTED <ChatPanel> itself reported
-  // via onChatMeta - set the moment a brand-new chat learns its own id.
-  // This is what lets panelKey (below) tell that self-announcement apart
-  // from the user picking a DIFFERENT chat in the sidebar: both change
-  // `chatId`, but only the latter should remount the panel. Getting this
-  // wrong tears down the live WebSocket mid-response - see git history for
-  // the bug this fixed (no typing indicator, reply silently dropped, right
-  // as a brand-new chat's first message was still streaming in).
-  const [selfAnnouncedId, setSelfAnnouncedId] = useState<string | null>(null)
+  const [panel, setPanel] = useState<PanelState>(() => ({
+    key: urlChatId ?? "new-0",
+    chatId: urlChatId,
+    newCount: 0,
+    requestedAt: null,
+  }))
+
+  // Keep the panel in step with the URL. Adjusting state during render (with
+  // a guard) is React's pattern for this - no effect, no extra paint.
+  if (panel.requestedAt !== null) {
+    if (urlChatId === panel.chatId) {
+      setPanel({ ...panel, requestedAt: null }) // the router caught up with what we asked for
+    } else if (locationKey !== panel.requestedAt) {
+      // The router moved, but somewhere we didn't ask for: Back/Forward or a
+      // pasted link landed mid-request. Show what the URL says.
+      setPanel(openChat(panel, urlChatId, null))
+      setRoute(null)
+    }
+    // else: still waiting for the router to apply our own navigation.
+  } else if (urlChatId !== panel.chatId) {
+    // Moved by something other than our own handlers (Back/Forward, a link).
+    setPanel(openChat(panel, urlChatId, null))
+    setRoute(null)
+  }
 
   // Mirrors the header's own h1 exactly, so the tab title is actually
   // useful with several searches open in different tabs.
   useDocumentTitle(route ? `${route.origin} → ${route.destination} - FlyScout` : "Flight search - FlyScout")
 
   function handleNewChat() {
-    setSelfAnnouncedId(null)
-    setChatKey((k) => k + 1)
+    setPanel((p) => openChat(p, null, locationKey))
     setRoute(null)
     navigate("/dashboard")
   }
 
   function handleSelectChat(id: string) {
-    if (id === chatId) return
-    setSelfAnnouncedId(null)
-    setChatKey((k) => k + 1)
+    if (id === panel.chatId) return
+    setPanel((p) => openChat(p, id, locationKey))
     setRoute(null)
     navigate(`/dashboard/${id}`)
   }
 
   function handleChatMeta(chat: { id: string; title: string }) {
-    setSelfAnnouncedId(chat.id)
-    // Only a brand-new chat needs the URL updated - resuming an existing
-    // one already has chatId set to the same value. `replace` so the
-    // pre-assignment "/dashboard" doesn't linger in back-button history.
-    if (chat.id !== chatId) navigate(`/dashboard/${chat.id}`, { replace: true })
+    // The panel just learned its own id (a brand-new chat's first message):
+    // follow it in the URL WITHOUT remounting - same key, so the live
+    // WebSocket and the reply still streaming over it survive. Remounting
+    // here once dropped replies mid-stream (no typing indicator, reply
+    // silently lost) - see git history. If the id is the one already shown
+    // (a resumed chat echoing itself) there's nothing to change at all.
+    setPanel((p) => (p.chatId === chat.id ? p : { ...p, chatId: chat.id, requestedAt: locationKey }))
+    // `replace` so the pre-assignment "/dashboard" doesn't linger in back-button history.
+    if (chat.id !== urlChatId) navigate(`/dashboard/${chat.id}`, { replace: true })
     setChatsVersion((v) => v + 1)
   }
-
-  // Remount <ChatPanel> (closing its WebSocket and opening a fresh one -
-  // the backend hands out a brand-new chat session per connection, so this
-  // is what actually switching chats means server-side too) whenever chatId
-  // names a DIFFERENT chat than the one currently mounted already announced
-  // itself as. Falls back to the chatKey counter while there's no chatId at
-  // all, purely to tell separate "New chat" clicks apart from each other.
-  const panelKey = chatId && chatId !== selfAnnouncedId ? chatId : `new-${chatKey}`
 
   return (
     <div className="flex h-svh bg-muted">
@@ -94,7 +128,7 @@ export default function Dashboard() {
             aria-hidden="true"
           />
           <Sidebar
-            activeChatId={chatId ?? null}
+            activeChatId={panel.chatId}
             chatsVersion={chatsVersion}
             onNewChat={handleNewChat}
             onSelectChat={handleSelectChat}
@@ -128,7 +162,7 @@ export default function Dashboard() {
         </header>
 
         <div className="min-h-0 flex-1">
-          <ChatPanel key={panelKey} chatId={chatId ?? null} onRouteUpdate={setRoute} onChatMeta={handleChatMeta} />
+          <ChatPanel key={panel.key} chatId={panel.chatId} onRouteUpdate={setRoute} onChatMeta={handleChatMeta} />
         </div>
       </main>
     </div>
