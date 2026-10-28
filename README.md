@@ -215,13 +215,32 @@ backend.)
 
 ### Tests
 
-Backend unit tests (no database, OpenAI, or SerpAPI needed - those are stubbed):
-
 ```bash
-cd backend
+# Backend - from backend/
 pip install -r requirements-dev.txt
 pytest
+
+# Frontend - from web/
+npm test          # Vitest + Testing Library (jsdom)
 ```
+
+- **Backend** (`backend/tests/`): the flight tools with SerpAPI stubbed, the
+  airport lookup (exact tiers, semantic fallback, startup staleness guards),
+  auth/revocation/tickets, rate limits, the chat loop, and the Postgres-backed
+  stores and REST routes. SerpAPI, OpenAI and the redirect step are always
+  stubbed - no keys or quota needed.
+- **Database tests** run against a throwaway `flyscout_test` database that
+  the suite creates from `schema.sql` and drops afterwards - never your dev
+  data. They use `TEST_DATABASE_URL`, else `DATABASE_URL` (env or
+  `backend/.env`), so `docker compose up -d postgres` is all they need. With
+  no Postgres reachable they are **skipped** (shown as `s`), not failed.
+- **Frontend** (`web/src/**/*.test.ts(x)`): formatting helpers, the auth
+  provider (session restore, 401 sign-out), `ChatPanel` driven through a fake
+  WebSocket (streaming, tickets, reconnect backoff), and the landing-page
+  animation components.
+- **CI** (`.github/workflows/ci.yml`): every push and pull request runs the
+  backend suite against a Postgres service, and the web lint, type-check,
+  tests and build.
 
 ### Or: run everything in Docker
 

@@ -1,0 +1,348 @@
+"""What the chat loop sends over the socket and saves, turn by turn: text
+streaming, the structured card frames, persistence, resuming, and the
+WebSocket handshake rejections."""
+import pytest
+from agents.stream_events import RawResponsesStreamEvent
+from fastapi import WebSocketDisconnect
+from fastapi.testclient import TestClient
+from openai.types.responses import ResponseTextDeltaEvent
+
+import main
+import rate_limit
+from chats import Chat
+from preferences import Preferences
+from users import User
+
+USER = User(id="u-1", name="Ada", email="ada@example.com")
+
+
+class FakeWebSocket:
+    def __init__(self, incoming):
+        self.incoming = list(incoming)
+        self.sent: list[dict] = []
+
+    async def receive_text(self):
+        if not self.incoming:
+            raise WebSocketDisconnect()
+        return self.incoming.pop(0)
+
+    async def send_json(self, data):
+        self.sent.append(data)
+
+    @property
+    def types(self):
+        return [m["type"] for m in self.sent]
+
+
+def delta(text):
+    return RawResponsesStreamEvent(
+        data=ResponseTextDeltaEvent(content_index=0, delta=text, item_id="i", logprobs=[], output_index=0, sequence_number=0, type="response.output_text.delta")
+    )
+
+
+class Result:
+    def __init__(self, deltas):
+        self.deltas = deltas
+
+    async def stream_events(self):
+        for d in self.deltas:
+            yield delta(d)
+
+
+class FakeChatStore:
+    def __init__(self):
+        self.created: list[tuple[str, str]] = []
+        self.rows: list[tuple] = []  # (chat_id, kind, kwargs)
+        self.fail_appends = False
+        self.chats = {"existing-chat": USER.id}
+
+    async def create_chat(self, user_id, title):
+        self.created.append((user_id, title))
+        return Chat(id="new-chat", title=title, updated_at="now")
+
+    async def append_message(self, chat_id, kind, **kwargs):
+        if self.fail_appends:
+            raise RuntimeError("database is down")
+        self.rows.append((chat_id, kind, kwargs))
+
+    async def get_chat(self, chat_id, user_id):
+        return Chat(id=chat_id, title="t", updated_at="now") if self.chats.get(chat_id) == user_id else None
+
+
+class Harness:
+    """Replaces Runner.run_streamed with a script per turn: each entry is
+    (text deltas, a callable that mutates the SessionState the way a tool would)."""
+
+    def __init__(self):
+        self.turns: list = []
+        self.contexts: list = []
+        self.agents_built: list = []
+
+    def script(self, deltas=(), mutate=None):
+        self.turns.append((list(deltas), mutate))
+
+    def run_streamed(self, agent, text, session=None, context=None):
+        deltas, mutate = self.turns.pop(0)
+        self.contexts.append(context)
+        if mutate:
+            mutate(context)
+        return Result(deltas)
+
+
+@pytest.fixture
+def h(monkeypatch):
+    harness = Harness()
+    store = FakeChatStore()
+    harness.store = store
+
+    async def get_prefs(user_id):
+        return Preferences(max_stops=1)
+
+    def build_agent(prefs):
+        harness.agents_built.append(prefs)
+        return object()
+
+    monkeypatch.setattr(main.preference_store, "get", get_prefs)
+    monkeypatch.setattr(main, "build_agent", build_agent)
+    monkeypatch.setattr(main, "chat_store", store)
+    monkeypatch.setattr(main.Runner, "run_streamed", staticmethod(harness.run_streamed))
+    for limiter in (rate_limit.chat_per_minute, rate_limit.chat_per_day):
+        limiter.clear()
+    return harness
+
+
+def itinerary(n, price=1000):
+    return {
+        "price": price,
+        "total_duration": 130,
+        "flights": [
+            {
+                "airline": "IndiGo",
+                "flight_number": f"6E {n}",
+                "departure_airport": {"id": "BOM", "time": "2026-11-06 06:15"},
+                "arrival_airport": {"id": "DEL", "time": "2026-11-06 08:25"},
+            }
+        ],
+    }
+
+
+# --- text and persistence ------------------------------------------------------------
+
+
+async def test_new_chat_is_created_lazily_on_the_first_message_and_announced(h):
+    h.script(["Hel", "lo!"])
+    ws = FakeWebSocket(["Find flights to Delhi"])
+    await main._run_chat_loop(ws, USER, chat_id=None)
+
+    assert h.store.created == [("u-1", "Find flights to Delhi")]
+    assert ws.sent[0] == {"type": "chat_meta", "chat_id": "new-chat", "title": "Find flights to Delhi"}
+    assert ws.sent[1:] == [{"type": "text", "text": "Hel"}, {"type": "text", "text": "lo!"}, {"type": "done"}]
+    assert h.store.rows == [
+        ("new-chat", "user", {"text": "Find flights to Delhi"}),
+        ("new-chat", "assistant", {"text": "Hello!"}),  # the streamed deltas, joined
+    ]
+
+
+async def test_an_abandoned_tab_never_creates_an_empty_chat(h):
+    ws = FakeWebSocket([])  # connects, sends nothing, leaves
+    await main._run_chat_loop(ws, USER, chat_id=None)
+    assert h.store.created == [] and h.store.rows == [] and ws.sent == []
+
+
+async def test_blank_messages_are_ignored_entirely(h):
+    ws = FakeWebSocket(["", "   \n"])
+    await main._run_chat_loop(ws, USER, chat_id=None)
+    assert ws.sent == [] and h.store.created == []
+
+
+async def test_resuming_appends_to_the_existing_chat_without_a_new_one(h):
+    h.script(["ok"])
+    ws = FakeWebSocket(["hi again"])
+    await main._run_chat_loop(ws, USER, chat_id="existing-chat")
+    assert h.store.created == []
+    assert "chat_meta" not in ws.types
+    assert [(cid, kind) for cid, kind, _ in h.store.rows] == [("existing-chat", "user"), ("existing-chat", "assistant")]
+
+
+async def test_a_turn_with_no_text_saves_no_empty_assistant_row(h):
+    h.script([])
+    await main._run_chat_loop(FakeWebSocket(["hi"]), USER, chat_id="existing-chat")
+    assert [kind for _, kind, _ in h.store.rows] == ["user"]
+
+
+async def test_a_database_failure_never_breaks_the_live_turn(h):
+    h.store.fail_appends = True
+    h.script(["still works"])
+    ws = FakeWebSocket(["hi"])
+    await main._run_chat_loop(ws, USER, chat_id="existing-chat")
+    assert ws.types == ["text", "done"]
+
+
+# --- structured card frames -----------------------------------------------------------
+
+
+async def test_one_way_results_are_sent_as_flight_cards_and_saved(h):
+    def search(state):
+        state.itineraries = {1: itinerary(1, 4000), 2: itinerary(2, 5000)}
+        state.bookings = {1: {"url": "https://v/1", "book_with": "IndiGo", "price": 3900}, 2: None}
+        state.search_params = {"currency": "INR"}
+
+    h.script(["Found some."], search)
+    ws = FakeWebSocket(["BOM to DEL"])
+    await main._run_chat_loop(ws, USER, chat_id="existing-chat")
+
+    assert ws.types == ["text", "flights", "done"]  # cards after the intro text, before done
+    frame = ws.sent[1]
+    assert frame["outbound"] is None
+    assert [(c["index"], c["price"], c["booking_url"]) for c in frame["flights"]] == [(1, 3900, "https://v/1"), (2, 5000, None)]
+    saved = [(kind, kw) for _, kind, kw in h.store.rows if kind == "flights"]
+    assert saved == [("flights", {"payload": {"outbound": None, "flights": frame["flights"]}})]
+
+
+async def test_round_trip_returns_include_the_chosen_outbound_priced_from_the_cheapest_return(h):
+    def pick(state):
+        state.itineraries = {1: itinerary(11, 3000), 2: itinerary(12, 2500)}
+        state.bookings = {}
+        state.outbound_itinerary = itinerary(1)
+        state.search_params = {"currency": "INR"}
+
+    h.script(["Returns found."], pick)
+    ws = FakeWebSocket(["Use outbound option 1 for this round trip."])
+    await main._run_chat_loop(ws, USER, chat_id="existing-chat")
+    flights = next(m for m in ws.sent if m["type"] == "flights")
+    assert flights["outbound"]["price"] == 2500  # "from" price = cheapest return option
+    assert flights["outbound"]["booking_url"] is None  # never independently bookable
+
+
+async def test_outbound_options_are_sent_for_selection_and_saved(h):
+    def search(state):
+        state.outbound_options = {1: itinerary(1), 2: itinerary(2)}
+        state.outbound_search_params = {"currency": "INR"}
+
+    h.script(["Pick one."], search)
+    ws = FakeWebSocket(["round trip BOM DEL"])
+    await main._run_chat_loop(ws, USER, chat_id="existing-chat")
+    assert ws.types == ["text", "outbound_options", "done"]
+    options = ws.sent[1]["options"]
+    assert [o["index"] for o in options] == [1, 2] and all(o["price"] is None for o in options)
+    assert ("existing-chat", "outbound_options", {"payload": {"options": options}}) in h.store.rows
+
+
+async def test_reseller_lists_are_sent_with_the_searches_currency(h):
+    sellers = [{"book_with": "Cleartrip", "price": 900, "url": "https://c", "logo": None}]
+
+    def compare(state):
+        state.search_params = {"currency": "USD"}
+        state.reseller_options = {3: sellers}
+
+    h.script(["Here they are."], compare)
+    ws = FakeWebSocket(["Show booking options for option 3."])
+    await main._run_chat_loop(ws, USER, chat_id="existing-chat")
+    frame = next(m for m in ws.sent if m["type"] == "reseller_options")
+    assert frame == {"type": "reseller_options", "index": 3, "currency": "USD", "sellers": sellers}
+    assert ("existing-chat", "reseller_options", {"payload": {"index": 3, "currency": "USD", "sellers": sellers}}) in h.store.rows
+
+
+async def test_a_chat_only_turn_does_not_resend_earlier_cards(h):
+    def search(state):
+        state.itineraries = {1: itinerary(1)}
+        state.search_params = {"currency": "INR"}
+
+    h.script(["Found."], search)
+    h.script(["Anything else?"])  # no tool ran: state is untouched
+    ws = FakeWebSocket(["search", "thanks"])
+    await main._run_chat_loop(ws, USER, chat_id="existing-chat")
+    assert ws.types.count("flights") == 1  # results are detected by identity change, so no duplicates
+
+
+async def test_a_new_search_sends_a_new_set_of_cards(h):
+    def search(state):
+        state.itineraries = {1: itinerary(1)}  # a fresh dict each time, like the real tools
+        state.search_params = {"currency": "INR"}
+
+    h.script(["one"], search)
+    h.script(["two"], search)
+    ws = FakeWebSocket(["first search", "second search"])
+    await main._run_chat_loop(ws, USER, chat_id="existing-chat")
+    assert ws.types.count("flights") == 2
+
+
+# --- agent memory is per connection, preferences are loaded once -----------------------
+
+
+async def test_agent_memory_is_fresh_per_connection_but_shared_across_its_turns(h):
+    h.script(["a"])
+    h.script(["b"])
+    await main._run_chat_loop(FakeWebSocket(["one", "two"]), USER, chat_id="existing-chat")
+    assert h.contexts[0] is h.contexts[1]  # same SessionState across turns on one connection
+    assert h.contexts[0].user_id == "u-1" and h.contexts[0].preferences == Preferences(max_stops=1)
+    assert len(h.agents_built) == 1  # built once per connection, with the user's saved preferences
+    assert h.agents_built[0] == Preferences(max_stops=1)
+
+    h.script(["c"])
+    await main._run_chat_loop(FakeWebSocket(["three"]), USER, chat_id="existing-chat")
+    assert h.contexts[2] is not h.contexts[0]  # a second connection starts clean - stale prices/tokens never carry over
+    assert len(h.agents_built) == 2
+
+
+# --- the WebSocket handshake ----------------------------------------------------------
+
+
+@pytest.fixture
+def client(monkeypatch):
+    loops = []
+
+    async def hold_open(websocket, user, chat_id):
+        loops.append((user.id, chat_id))
+        try:
+            await websocket.receive_text()
+        except WebSocketDisconnect:
+            pass
+
+    monkeypatch.setattr(main, "_run_chat_loop", hold_open)
+    main._open_sockets.clear()
+    c = TestClient(main.app)  # no `with`: skips the lifespan, so no database
+    c.loops = loops
+    return c
+
+
+def test_connection_without_a_valid_ticket_is_refused(client, monkeypatch):
+    async def nobody(websocket):
+        return None
+
+    monkeypatch.setattr(main, "get_user_from_websocket", nobody)
+    with pytest.raises(WebSocketDisconnect) as exc:
+        with client.websocket_connect("/api/ws/chat?ticket=bad"):
+            pass
+    assert exc.value.code == 4401
+    assert client.loops == []
+
+
+def test_resuming_someone_elses_or_a_missing_chat_is_refused(client, monkeypatch):
+    async def user(websocket):
+        return USER
+
+    monkeypatch.setattr(main, "get_user_from_websocket", user)
+    monkeypatch.setattr(main, "chat_store", FakeChatStore())
+    with pytest.raises(WebSocketDisconnect) as exc:
+        with client.websocket_connect("/api/ws/chat?ticket=t&chat_id=someone-elses-chat"):
+            pass
+    assert exc.value.code == 4404
+    assert client.loops == []
+
+
+def test_a_valid_connection_reaches_the_loop_with_its_chat_id(client, monkeypatch):
+    async def user(websocket):
+        return USER
+
+    monkeypatch.setattr(main, "get_user_from_websocket", user)
+    monkeypatch.setattr(main, "chat_store", FakeChatStore())
+    with client.websocket_connect("/api/ws/chat?ticket=t&chat_id=existing-chat"):
+        pass
+    with client.websocket_connect("/api/ws/chat?ticket=t"):
+        pass
+    assert client.loops == [("u-1", "existing-chat"), ("u-1", None)]
+
+
+def test_health_endpoint(client):
+    assert client.get("/").json() == {"status": "ok", "service": "flyscout-api", "frontend": "see web/"}

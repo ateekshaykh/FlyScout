@@ -124,10 +124,9 @@ class AirportLookup:
         self._client: AsyncOpenAI | None = None
         self._cache: dict[str, tuple[Candidate, ...]] = {}
 
-    def load(self, index_path: Path | None = None) -> None:
-        """Loads the CSV and the semantic-search index into memory. Call
-        once at startup, before the first resolve()."""
-        rows = load_airport_rows()
+    def _index_rows(self, rows: list[Row]) -> None:
+        """Builds the exact-match lookup tables from CSV rows (everything
+        except the semantic index, which load() adds from the .npz)."""
         for row in rows:
             iata = (row["iata"] or "").upper()
             if iata:
@@ -149,6 +148,12 @@ class AirportLookup:
             if airport_name:
                 self._rows_by_airport_name.setdefault(airport_name, []).append(row)
                 self._by_airport_name.setdefault(airport_name.casefold(), []).append(row)
+
+    def load(self, index_path: Path | None = None) -> None:
+        """Loads the CSV and the semantic-search index into memory. Call
+        once at startup, before the first resolve()."""
+        rows = load_airport_rows()
+        self._index_rows(rows)
 
         data = np.load(index_path or INDEX_PATH)
         indexed_model = str(data["model"])

@@ -8,3 +8,4 @@ __pycache__/
 # reproducible from data/airports.csv, so it isn't committed.
 backend/data/airport_index.npz
 .pytest_cache/
+.coverage

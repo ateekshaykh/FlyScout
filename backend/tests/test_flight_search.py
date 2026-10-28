@@ -103,3 +103,90 @@ async def test_resolve_keeps_raw_options_when_redirect_fails(monkeypatch):
     link, raw = await fs._resolve_booking_link({"booking_token": "t"}, {})
     assert link is None
     assert raw == options  # still usable for "Compare sellers"
+
+
+# --- the redirect POST to Google's click-redirector --------------------------------
+
+
+import httpx as _httpx  # noqa: E402  (kept next to the tests that use it)
+import serpapi  # noqa: E402
+
+
+_REAL_ASYNC_CLIENT = _httpx.AsyncClient  # captured once, so patching twice in one test can't nest the fakes
+
+
+def _mock_http(monkeypatch, handler):
+    def factory(**kwargs):
+        return _REAL_ASYNC_CLIENT(transport=_httpx.MockTransport(handler), **kwargs)
+
+    monkeypatch.setattr(fs.httpx, "AsyncClient", factory)
+
+
+async def test_redirect_posts_the_booking_request_and_returns_the_vendor_url(monkeypatch):
+    seen = {}
+
+    def handler(request):
+        seen.update(method=request.method, url=str(request.url), body=request.content, ctype=request.headers["content-type"])
+        return _httpx.Response(302, headers={"location": "https://www.goindigo.in/book?x=1"})
+
+    _mock_http(monkeypatch, handler)
+    url = await fs._resolve_redirect({"url": "https://www.google.com/travel/clk/f", "post_data": "u=abc&t=1"})
+    assert url == "https://www.goindigo.in/book?x=1"
+    assert seen == {"method": "POST", "url": "https://www.google.com/travel/clk/f", "body": b"u=abc&t=1", "ctype": "application/x-www-form-urlencoded"}
+
+
+async def test_redirect_follows_a_meta_refresh_page_too(monkeypatch):
+    page = "<html><head><meta content=\"0;url='https://ota.example/a?b=1&amp;c=2'\" http-equiv=\"refresh\"></head></html>"
+    _mock_http(monkeypatch, lambda request: _httpx.Response(200, text=page))
+    assert await fs._resolve_redirect({"url": "https://g/x", "post_data": "p"}) == "https://ota.example/a?b=1&c=2"
+
+
+async def test_redirect_failures_return_none_instead_of_raising(monkeypatch):
+    def boom(request):
+        raise _httpx.ConnectError("network down")
+
+    _mock_http(monkeypatch, boom)
+    assert await fs._resolve_redirect({"url": "https://g/x", "post_data": "p"}) is None
+    _mock_http(monkeypatch, lambda request: _httpx.Response(200, text="<html>no redirect here</html>"))
+    assert await fs._resolve_redirect({"url": "https://g/x", "post_data": "p"}) is None
+
+
+# --- _resolve_booking_link failure branches ----------------------------------------
+
+
+async def test_booking_link_serpapi_failures_degrade_to_no_link(monkeypatch):
+    for error in (serpapi.SerpApiError("quota"), RuntimeError("SERPAPI_API_KEY is not set")):
+
+        async def failing(params, error=error):
+            raise error
+
+        monkeypatch.setattr(fs, "_run_search", failing)
+        assert await fs._resolve_booking_link({"booking_token": "t"}, {}) == (None, [])
+
+
+async def test_booking_link_with_no_options_or_nothing_resolvable(monkeypatch):
+    async def empty(params):
+        return {"booking_options": []}
+
+    monkeypatch.setattr(fs, "_run_search", empty)
+    assert await fs._resolve_booking_link({"booking_token": "t"}, {}) == (None, [])
+
+    unresolvable = [{"together": {"book_with": "NoRequest", "price": 100}}]
+
+    async def no_requests(params):
+        return {"booking_options": unresolvable}
+
+    monkeypatch.setattr(fs, "_run_search", no_requests)
+    assert await fs._resolve_booking_link({"booking_token": "t"}, {}) == (None, unresolvable)  # raw options still kept
+
+
+async def test_booking_search_sends_the_token_alongside_the_original_params(monkeypatch):
+    seen = {}
+
+    async def capture(params):
+        seen.update(params)
+        return {"booking_options": []}
+
+    monkeypatch.setattr(fs, "_run_search", capture)
+    await fs._resolve_booking_link({"booking_token": "tok-9"}, {"engine": "google_flights", "currency": "INR"})
+    assert seen == {"engine": "google_flights", "currency": "INR", "booking_token": "tok-9"}
