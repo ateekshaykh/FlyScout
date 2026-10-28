@@ -3,6 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>FlyScout - Find, compare, fly cheaper</title>
     <meta
@@ -14,9 +15,12 @@
 
     <!-- Link previews (Slack, iMessage, social): crawlers read this static
          file only - they don't run the React app - so these can't live in
-         useDocumentTitle. og:image and og:url are deliberately absent: both
-         need an absolute URL on the deployed domain (and a PNG/JPG, which
-         most crawlers require), so add them once a domain exists. -->
+         useDocumentTitle. The tags that need an ABSOLUTE URL on the deployed
+         domain (og:image, og:url, canonical, twitter:image) are added at build
+         time from VITE_SITE_URL by vite-plugins/site-meta.ts - and are absent
+         when it isn't set, rather than pointing at a guessed domain. The image
+         itself is public/og-image.png (regenerate with
+         scripts/generate-og-image.py). -->
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="FlyScout" />
     <meta property="og:title" content="FlyScout - Find, compare, fly cheaper" />

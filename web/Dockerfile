@@ -7,6 +7,10 @@
 # backend's port is published straight to the host. Override for a real
 # deployment:
 #   docker build --build-arg VITE_API_BASE_URL=https://api.example.com -t flyscout-web .
+#
+# VITE_SITE_URL (the public https://... address of this site) is baked in the
+# same way: it turns on the og:image / og:url / canonical link-preview tags,
+# which need an absolute URL. Leave it unset and they're simply omitted.
 
 FROM node:24-alpine AS build
 WORKDIR /app
@@ -17,6 +21,8 @@ RUN npm ci
 COPY . .
 ARG VITE_API_BASE_URL
 ENV VITE_API_BASE_URL=${VITE_API_BASE_URL}
+ARG VITE_SITE_URL
+ENV VITE_SITE_URL=${VITE_SITE_URL}
 RUN npm run build
 
 FROM nginx:alpine

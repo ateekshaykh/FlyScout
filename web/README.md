@@ -15,13 +15,16 @@ src/
                  shadcn/ui primitives under components/ui/
   lib/
     api.ts       axios client + typed calls to the backend's /api/*
-    auth.tsx     AuthProvider - JWT storage, login/register/logout (+ sign
-                 out everywhere), drops the session on a 401
+    auth.tsx     AuthProvider - JWT storage, login/register, logout (revokes the
+                 token server-side, never blocking on it), sign out everywhere,
+                 drops the session on a 401
     auth-context.ts  AuthContext + useAuth (split out so auth.tsx only
                  exports a component - keeps Vite fast-refresh working)
     toast.tsx / toast-context.ts  same split for the toast provider/useToast
     flights.ts   flight-card formatting (price/date/duration helpers)
     theme.ts     dark/light mode persistence
+vite-plugins/    site-meta.ts - injects the absolute-URL link-preview tags at build time
+scripts/         generate-og-image.py - regenerates public/og-image.png + the touch icon
 ```
 
 ## Run

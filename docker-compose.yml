@@ -58,7 +58,13 @@ services:
       - "8000:8000"
 
   frontend:
-    build: ./web
+    build:
+      context: ./web
+      args:
+        # The public https://... address of the site (set it in a .env file next
+        # to this one, or in your shell): turns on the absolute-URL link-preview
+        # tags (og:image, og:url). Empty = omitted. See web/vite-plugins/site-meta.ts.
+        VITE_SITE_URL: ${VITE_SITE_URL:-}
     container_name: flyscout-web
     restart: unless-stopped
     depends_on:

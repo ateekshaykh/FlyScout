@@ -308,6 +308,25 @@ Mix-and-match works too - e.g. `docker compose up -d postgres backend` plus
 `npm run dev` in `web/` if you want to iterate on the frontend with hot
 reload while the backend runs in Docker.
 
+### Link previews (Slack, iMessage, X, WhatsApp)
+
+`web/index.html` carries the title, description and Open Graph basics, and
+`web/public/og-image.png` (1200x630) is the preview image. Crawlers need an
+**absolute** URL for the image and the page, which only exists once you have a
+domain - so those tags (`og:image`, `og:url`, `canonical`, `twitter:image`, and
+the large X card) are added at build time from `VITE_SITE_URL`, and are simply
+absent when it isn't set (nothing is ever guessed):
+
+```bash
+VITE_SITE_URL=https://flyscout.example npm run build      # from web/
+VITE_SITE_URL=https://flyscout.example docker compose up -d --build frontend
+```
+
+Check the result with the platforms' own tools (e.g. Facebook's Sharing Debugger
+or LinkedIn's Post Inspector) once it's live. The image is generated from the
+app's own font and brand by `web/scripts/generate-og-image.py` - re-run it if
+the branding changes.
+
 ## Project layout
 
 ```
