@@ -1,4 +1,4 @@
--- FlyScout - schema: users, chats, chat_messages, user_preferences
+-- FlyScout - schema: users, revoked_tokens, chats, chat_messages, user_preferences
 --
 -- Run against a fresh database, and re-run any time after pulling changes -
 -- every statement is idempotent, which is also how an existing database
@@ -26,6 +26,18 @@ CREATE TABLE IF NOT EXISTS users (
 -- Separate ALTER so databases created before this column existed pick it up
 -- by simply re-running this file.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0;
+
+-- Individually revoked sign-ins (a plain "Sign out"): the token's `jti` claim,
+-- kept until the token would have expired anyway (after that it's rejected by
+-- its own expiry, so the row is dead weight and gets pruned). "Sign out of all
+-- devices" doesn't use this - it bumps users.token_version instead.
+CREATE TABLE IF NOT EXISTS revoked_tokens (
+    jti         TEXT PRIMARY KEY,
+    user_id     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at  TIMESTAMPTZ NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_revoked_tokens_expires ON revoked_tokens (expires_at);
 
 -- Case-insensitive uniqueness - "user@x.com" and "User@X.com" are the same account.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_lower ON users (lower(email));

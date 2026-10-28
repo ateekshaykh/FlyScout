@@ -44,6 +44,13 @@ export async function getWsTicket(): Promise<string> {
   return data.ticket
 }
 
+// Ends THIS sign-in on the server (its token stops working immediately), so a
+// token someone copied out of storage is dead too. Other devices stay signed in.
+// The token is passed explicitly: the caller clears the default header right after.
+export async function logoutThisDevice(token: string): Promise<void> {
+  await api.post("/api/auth/logout", null, { headers: { Authorization: `Bearer ${token}` } })
+}
+
 // Revokes every token issued to this user, on all devices (including this one).
 export async function logoutAllDevices(): Promise<void> {
   await api.post("/api/auth/logout-all")

@@ -199,3 +199,55 @@ async def test_unknown_preference_columns_never_reach_sql(db):
     with pytest.raises(ValueError):
         await db.prefs.set_fields(user.id, **{"max_stops; DROP TABLE users": 1})
     assert await db.pool.fetchval("SELECT count(*) FROM users") == 1
+
+
+# --- individually revoked sign-ins (plain "Sign out") --------------------------------------
+
+import datetime  # noqa: E402
+
+FUTURE = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=7)
+PAST = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=1)
+
+
+async def test_a_revoked_token_is_refused_but_the_users_other_tokens_are_not(db):
+    user = await make_user(db)
+    await db.users.revoke_token(user.id, "jti-a", FUTURE)
+    assert await db.users.get_by_id_checking_revocation(user.id, "jti-a") is None
+    assert (await db.users.get_by_id_checking_revocation(user.id, "jti-b")).id == user.id  # another device
+    assert (await db.users.get_by_id_checking_revocation(user.id, None)).id == user.id  # a token with no jti can't be singled out
+
+
+async def test_revoking_twice_is_harmless(db):
+    user = await make_user(db)
+    await db.users.revoke_token(user.id, "jti-a", FUTURE)
+    await db.users.revoke_token(user.id, "jti-a", FUTURE)
+    assert await db.pool.fetchval("SELECT count(*) FROM revoked_tokens") == 1
+
+
+async def test_revocation_lookup_handles_missing_users_and_malformed_ids(db):
+    assert await db.users.get_by_id_checking_revocation(str(uuid.uuid4()), "jti-a") is None
+    assert await db.users.get_by_id_checking_revocation("not-a-uuid", "jti-a") is None
+
+
+async def test_expired_revocations_are_pruned_so_the_table_stays_small(db):
+    user = await make_user(db)
+    await db.users.revoke_token(user.id, "old", PAST)  # the token it covered has long expired anyway
+    await db.users.revoke_token(user.id, "fresh", FUTURE)
+    jtis = [r["jti"] for r in await db.pool.fetch("SELECT jti FROM revoked_tokens")]
+    assert jtis == ["fresh"]
+
+
+async def test_deleting_a_user_removes_their_revocations(db):
+    user = await make_user(db)
+    await db.users.revoke_token(user.id, "jti-a", FUTURE)
+    await db.pool.execute("DELETE FROM users WHERE id = $1", user.id)
+    assert await db.pool.fetchval("SELECT count(*) FROM revoked_tokens") == 0
+
+
+async def test_revoking_all_tokens_and_one_token_are_independent(db):
+    user = await make_user(db)
+    await db.users.revoke_token(user.id, "jti-a", FUTURE)
+    await db.users.revoke_all_tokens(user.id)
+    fresh = await db.users.get_by_id_checking_revocation(user.id, "jti-new")
+    assert fresh.token_version == 1  # the version bumped...
+    assert await db.users.get_by_id_checking_revocation(user.id, "jti-a") is None  # ...and the one revoked token stays revoked

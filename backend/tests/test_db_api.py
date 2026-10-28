@@ -110,7 +110,8 @@ async def test_ws_ticket_redeems_once_for_the_right_user(api):
     class FakeWS:
         query_params = {"ticket": ticket}
 
-    assert (await auth.get_user_from_websocket(FakeWS())).id == user_id
+    session = await auth.get_user_from_websocket(FakeWS())
+    assert session.user.id == user_id and session.jti  # remembers which sign-in it came from
     assert await auth.get_user_from_websocket(FakeWS()) is None  # single use
 
 
@@ -177,3 +178,82 @@ async def test_preferences_are_per_user(api):
     _, grace = await register(api, "grace@example.com", "Grace")
     await api.put("/api/preferences", headers=ada, json={**EMPTY, "max_stops": 1})
     assert (await api.get("/api/preferences", headers=grace)).json() == EMPTY
+
+
+# --- plain sign-out: this sign-in only -----------------------------------------------------
+
+
+async def second_sign_in(api, email="ada@example.com"):
+    r = await api.post("/api/auth/login", json={"email": email, "password": PW})
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+async def test_logout_ends_this_sign_in_immediately_and_leaves_other_devices_alone(api):
+    _, phone = await register(api)
+    laptop = await second_sign_in(api)
+
+    assert (await api.post("/api/auth/logout", headers=phone)).status_code == 204
+    assert (await api.get("/api/auth/me", headers=phone)).status_code == 401  # revoked server-side, not just forgotten by the browser
+    assert (await api.get("/api/auth/me", headers=laptop)).status_code == 200  # the other device is untouched
+    assert (await api.post("/api/auth/ws-ticket", headers=laptop)).status_code == 200
+
+
+async def test_logging_out_twice_gets_a_401_the_second_time(api):
+    _, headers = await register(api)
+    assert (await api.post("/api/auth/logout", headers=headers)).status_code == 204
+    assert (await api.post("/api/auth/logout", headers=headers)).status_code == 401  # already dead
+
+
+async def test_logout_needs_a_valid_token(api):
+    assert (await api.post("/api/auth/logout")).status_code == 401
+    assert (await api.post("/api/auth/logout", headers={"Authorization": "Bearer junk"})).status_code == 401
+
+
+async def test_signing_in_again_after_logout_works(api):
+    _, headers = await register(api)
+    await api.post("/api/auth/logout", headers=headers)
+    fresh = await second_sign_in(api)
+    assert (await api.get("/api/auth/me", headers=fresh)).status_code == 200
+
+
+async def test_the_revoked_jti_is_recorded_until_the_token_would_have_expired(api):
+    user_id, headers = await register(api)
+    await api.post("/api/auth/logout", headers=headers)
+    row = await api.db.pool.fetchrow("SELECT jti, expires_at FROM revoked_tokens WHERE user_id = $1", user_id)
+    claims = auth.decode_access_token(headers["Authorization"].split()[1])
+    assert row["jti"] == claims["jti"]
+    assert abs(row["expires_at"].timestamp() - claims["exp"]) < 2
+
+
+async def test_a_ws_ticket_minted_before_logout_is_dead_after_it(api):
+    _, phone = await register(api)
+    laptop = await second_sign_in(api)
+    phone_ticket = (await api.post("/api/auth/ws-ticket", headers=phone)).json()["ticket"]
+    laptop_ticket = (await api.post("/api/auth/ws-ticket", headers=laptop)).json()["ticket"]
+    await api.post("/api/auth/logout", headers=phone)
+
+    class FakeWS:
+        def __init__(self, ticket):
+            self.query_params = {"ticket": ticket}
+
+    assert await auth.get_user_from_websocket(FakeWS(phone_ticket)) is None  # its sign-in is gone
+    assert (await auth.get_user_from_websocket(FakeWS(laptop_ticket))).user.email == "ada@example.com"
+
+
+async def test_an_open_chat_notices_the_sign_out_through_the_real_session_check(api):
+    user_id, headers = await register(api)
+    user = await api.db.users.get_by_id(user_id)
+    jti = auth.decode_access_token(headers["Authorization"].split()[1])["jti"]
+    assert await auth.session_is_valid(user, jti) is True
+    await api.post("/api/auth/logout", headers=headers)
+    assert await auth.session_is_valid(user, jti) is False
+    other = await api.db.users.get_by_id(user_id)
+    assert await auth.session_is_valid(other, "some-other-sign-in") is True
+
+
+async def test_logout_all_still_revokes_everything_including_future_checks(api):
+    user_id, phone = await register(api)
+    laptop = await second_sign_in(api)
+    await api.post("/api/auth/logout-all", headers=laptop)
+    assert (await api.get("/api/auth/me", headers=phone)).status_code == 401
+    assert (await api.get("/api/auth/me", headers=laptop)).status_code == 401

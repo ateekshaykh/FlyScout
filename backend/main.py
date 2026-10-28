@@ -29,7 +29,7 @@ from agent import build_agent
 import rate_limit
 import shared_state
 from airport_lookup import airport_lookup
-from auth import get_user_from_websocket
+from auth import get_user_from_websocket, session_is_valid
 from auth_routes import router as auth_router
 from chats import chat_store, derive_title
 from chats_routes import router as chats_router
@@ -101,7 +101,7 @@ async def _safe_append_message(chat_id: str, kind: str, **kwargs) -> None:
         logger.exception("Failed to persist chat_messages row (chat_id=%s, kind=%s)", chat_id, kind)
 
 
-async def _run_chat_loop(websocket: WebSocket, user: User, chat_id: str | None) -> None:
+async def _run_chat_loop(websocket: WebSocket, user: User, chat_id: str | None, jti: str | None = None) -> None:
     """Runs the chat message loop for one already-accepted WebSocket connection.
 
     `chat_id` is the resumed chat to append to, or None for a brand-new one
@@ -125,6 +125,16 @@ async def _run_chat_loop(websocket: WebSocket, user: User, chat_id: str | None) 
             user_text = await websocket.receive_text()
             if not user_text.strip():
                 continue
+
+            # The socket outlives the HTTP request that vouched for it, so
+            # re-check the sign-in before spending anything: a sign-out, a
+            # revoke-everywhere or a deleted account ends the chat at the next
+            # message. (A turn already running when it happens finishes.)
+            if not await session_is_valid(user, jti):
+                logger.info("Chat session no longer valid (user=%s) - closing", user.email)
+                await websocket.send_json({"type": "error", "text": "Your session has ended - please sign in again."})
+                await websocket.close(code=4401)
+                return
 
             # Before anything that costs money (agent run, chat row, SerpAPI):
             # refuse oversized or too-frequent messages with a notice, and keep
@@ -248,13 +258,14 @@ async def chat_ws(websocket: WebSocket) -> None:
     POST /api/auth/ws-ticket>, and accepts an optional ?chat_id=<uuid> to
     resume/append to an existing chat (must belong to this user) instead of
     starting a new one."""
-    user = await get_user_from_websocket(websocket)
-    if user is None:
+    session = await get_user_from_websocket(websocket)
+    if session is None:
         # Per ASGI spec, reject before accept() so the browser sees a clean
         # handshake failure rather than an accepted-then-immediately-closed
         # connection.
         await websocket.close(code=4401)
         return
+    user = session.user
 
     if _open_sockets.get(user.id, 0) >= rate_limit.MAX_SOCKETS_PER_USER:
         # Each socket holds its own agent + session in memory; cap what one
@@ -273,7 +284,7 @@ async def chat_ws(websocket: WebSocket) -> None:
     logger.info("Client connected (authenticated, user=%s, chat_id=%s)", user.email, chat_id)
     _open_sockets[user.id] = _open_sockets.get(user.id, 0) + 1
     try:
-        await _run_chat_loop(websocket, user, chat_id)
+        await _run_chat_loop(websocket, user, chat_id, jti=session.jti)
     finally:
         remaining = _open_sockets.get(user.id, 1) - 1
         if remaining > 0:

@@ -179,6 +179,11 @@ async def test_a_ticket_redeems_once_with_its_claim(tickets):
     assert await tickets.redeem(ticket) is None  # single use
 
 
+async def test_a_ticket_carries_the_sign_in_it_was_minted_from(tickets):
+    claim = TicketClaim(user_id="u-1", token_version=3, jti="abc123")
+    assert await tickets.redeem(await tickets.issue(claim, 30)) == claim
+
+
 async def test_unknown_tickets_are_refused(tickets):
     assert await tickets.redeem("nope") is None
     assert await tickets.redeem("") is None
@@ -221,7 +226,7 @@ async def test_redis_stores_only_a_hash_of_the_ticket_and_no_email():
     [key] = [k.decode() async for k in server.scan_iter(match="*")]
     assert ticket not in key
     stored = json.loads(await server.get(key))
-    assert stored == {"user_id": "u-1", "token_version": 3}  # no name/email in Redis
+    assert stored == {"user_id": "u-1", "token_version": 3, "jti": None}  # no name/email in Redis
 
 
 # --- fallback when Redis is down ------------------------------------------------------

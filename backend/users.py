@@ -8,6 +8,7 @@ never leaves this module unhashed except to pass to bcrypt itself.
 
 from __future__ import annotations
 
+import datetime
 import os
 from dataclasses import dataclass
 
@@ -98,6 +99,41 @@ class UserStore:
         except asyncpg.DataError:
             return None
         return _row_to_user(row) if row else None
+
+    async def get_by_id_checking_revocation(self, user_id: str, jti: str | None) -> User | None:
+        """Like get_by_id, but also None when this specific token (`jti`) was
+        revoked by a plain sign-out. A token with no jti (issued before jti
+        existed) can't be individually revoked, so it's only subject to the
+        user-level checks. One query either way."""
+        assert self._pool is not None, "call connect() before get_by_id_checking_revocation()"
+        try:
+            row = await self._pool.fetchrow(
+                """
+                SELECT u.id, u.name, u.email, u.token_version
+                FROM users u
+                WHERE u.id = $1
+                  AND NOT EXISTS (SELECT 1 FROM revoked_tokens r WHERE r.jti = $2)
+                """,
+                user_id,
+                jti,
+            )
+        except asyncpg.DataError:
+            return None
+        return _row_to_user(row) if row else None
+
+    async def revoke_token(self, user_id: str, jti: str, expires_at: datetime.datetime) -> None:
+        """Revokes one sign-in (a plain "Sign out"). Idempotent. Also prunes
+        rows for tokens that have expired by now, so the table stays small."""
+        assert self._pool is not None, "call connect() before revoke_token()"
+        async with self._pool.acquire() as conn:
+            async with conn.transaction():
+                await conn.execute(
+                    "INSERT INTO revoked_tokens (jti, user_id, expires_at) VALUES ($1, $2, $3) ON CONFLICT (jti) DO NOTHING",
+                    jti,
+                    user_id,
+                    expires_at,
+                )
+                await conn.execute("DELETE FROM revoked_tokens WHERE expires_at < now()")
 
     async def revoke_all_tokens(self, user_id: str) -> None:
         """Invalidates every JWT issued to this user so far (all devices)."""

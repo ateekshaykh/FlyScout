@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react"
 import type { ReactNode } from "react"
 
-import { api, loginUser, logoutAllDevices, registerUser, updateProfileName } from "./api"
+import { api, loginUser, logoutAllDevices, logoutThisDevice, registerUser, updateProfileName } from "./api"
 import { AuthContext, type AuthContextValue, type StoredAuth } from "./auth-context"
 
 const STORAGE_KEY = "flyscout.auth"
@@ -76,6 +76,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         persist({ token: res.access_token, user: res.user })
       },
       logout() {
+        // Revoke the token server-side, but never make signing out depend on
+        // it: if the request fails (offline, server down) the user is still
+        // signed out locally right now.
+        if (auth?.token) void logoutThisDevice(auth.token).catch(() => {})
         persist(null)
       },
       async logoutAll() {

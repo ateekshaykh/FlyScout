@@ -119,6 +119,31 @@ describe("AuthProvider", () => {
     expect(api.defaults.headers.common.Authorization).toBeUndefined()
   })
 
+  it("logout also revokes THIS token on the server, even though the default header is cleared right after", async () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ token: "tok-1", user: USER }))
+    mount()
+    act(() => ctx().logout())
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]).toEqual({ method: "post", url: "/api/auth/logout", auth: "Bearer tok-1" })
+  })
+
+  it("logout still signs out locally when the server can't be reached", async () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ token: "tok-1", user: USER }))
+    respond = () => ({ status: 500 })
+    mount()
+    act(() => ctx().logout())
+    await waitFor(() => expect(calls).toHaveLength(1)) // the attempt was made...
+    expect(screen.getByTestId("who")).toHaveTextContent("signed out") // ...and its failure changed nothing
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull()
+  })
+
+  it("logout while already signed out makes no request", async () => {
+    mount()
+    act(() => ctx().logout())
+    await new Promise((r) => setTimeout(r, 20))
+    expect(calls).toEqual([])
+  })
+
   it("logoutAll calls the server first, then signs out", async () => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ token: "tok-1", user: USER }))
     mount()

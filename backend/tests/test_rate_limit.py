@@ -102,6 +102,7 @@ def api(monkeypatch):
     app = FastAPI()
     app.include_router(auth_routes.router)
     app.dependency_overrides[auth.get_current_user] = lambda: USER
+    app.dependency_overrides[auth.get_current_session] = lambda: auth.Session(user=USER, jti="j-1")
 
     async def verify(email, password):
         return USER if password == "right-password" else None
@@ -183,6 +184,11 @@ class _Result:
 def chat(monkeypatch):
     runs = []
 
+    async def still_valid(user, jti):
+        return True
+
+    monkeypatch.setattr(main, "session_is_valid", still_valid)
+
     async def get_prefs(user_id):
         return Preferences()
 
@@ -229,9 +235,9 @@ async def test_oversized_message_is_refused_and_not_counted(chat):
 
 def test_socket_cap_rejects_extra_connections_and_frees_slots(monkeypatch):
     async def get_user(websocket):
-        return USER
+        return auth.Session(user=USER, jti=None)
 
-    async def hold_open(websocket, user, chat_id):
+    async def hold_open(websocket, user, chat_id, jti=None):
         try:
             await websocket.receive_text()
         except WebSocketDisconnect:

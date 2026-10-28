@@ -35,6 +35,10 @@ def stubbed(monkeypatch):
     async def append(*a, **k):
         pass
 
+    async def still_valid(user, jti):
+        return True
+
+    monkeypatch.setattr(main, "session_is_valid", still_valid)
     monkeypatch.setattr(main.preference_store, "get", get_prefs)
     monkeypatch.setattr(main, "build_agent", lambda prefs: object())
     monkeypatch.setattr(main, "_safe_append_message", append)

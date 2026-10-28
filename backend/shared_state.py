@@ -213,6 +213,7 @@ class ResilientLimiterStore(_Resilient):
 class TicketClaim:
     user_id: str
     token_version: int
+    jti: str | None = None  # the sign-in it was minted from, so signing out can invalidate it
 
 
 class MemoryTicketStore:
@@ -253,7 +254,7 @@ class RedisTicketStore:
 
     async def issue(self, claim: TicketClaim, ttl_seconds: int) -> str:
         ticket = secrets.token_urlsafe(32)
-        value = json.dumps({"user_id": claim.user_id, "token_version": claim.token_version})
+        value = json.dumps({"user_id": claim.user_id, "token_version": claim.token_version, "jti": claim.jti})
         await self._client.set(self._key(ticket), value, ex=ttl_seconds)
         return ticket
 
@@ -262,7 +263,7 @@ class RedisTicketStore:
         if raw is None:
             return None
         data = json.loads(raw)
-        return TicketClaim(user_id=data["user_id"], token_version=int(data["token_version"]))
+        return TicketClaim(user_id=data["user_id"], token_version=int(data["token_version"]), jti=data.get("jti"))
 
     async def clear(self) -> None:
         async for k in self._client.scan_iter(match=f"{self.PREFIX}:*"):

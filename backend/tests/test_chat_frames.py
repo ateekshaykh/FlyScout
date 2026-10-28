@@ -7,6 +7,7 @@ from fastapi import WebSocketDisconnect
 from fastapi.testclient import TestClient
 from openai.types.responses import ResponseTextDeltaEvent
 
+import auth
 import main
 import rate_limit
 from chats import Chat
@@ -20,6 +21,10 @@ class FakeWebSocket:
     def __init__(self, incoming):
         self.incoming = list(incoming)
         self.sent: list[dict] = []
+        self.closed_with: int | None = None
+
+    async def close(self, code=1000):
+        self.closed_with = code
 
     async def receive_text(self):
         if not self.incoming:
@@ -103,6 +108,13 @@ def h(monkeypatch):
         return object()
 
     monkeypatch.setattr(main.preference_store, "get", get_prefs)
+    async def still_valid(user, jti):
+        harness.validity_checks.append((user.id, jti))
+        return harness.session_valid
+
+    harness.validity_checks = []
+    harness.session_valid = True
+    monkeypatch.setattr(main, "session_is_valid", still_valid)
     monkeypatch.setattr(main, "build_agent", build_agent)
     monkeypatch.setattr(main, "chat_store", store)
     monkeypatch.setattr(main.Runner, "run_streamed", staticmethod(harness.run_streamed))
@@ -290,8 +302,8 @@ async def test_agent_memory_is_fresh_per_connection_but_shared_across_its_turns(
 def client(monkeypatch):
     loops = []
 
-    async def hold_open(websocket, user, chat_id):
-        loops.append((user.id, chat_id))
+    async def hold_open(websocket, user, chat_id, jti=None):
+        loops.append((user.id, chat_id, jti))
         try:
             await websocket.receive_text()
         except WebSocketDisconnect:
@@ -318,7 +330,7 @@ def test_connection_without_a_valid_ticket_is_refused(client, monkeypatch):
 
 def test_resuming_someone_elses_or_a_missing_chat_is_refused(client, monkeypatch):
     async def user(websocket):
-        return USER
+        return auth.Session(user=USER, jti="j-1")
 
     monkeypatch.setattr(main, "get_user_from_websocket", user)
     monkeypatch.setattr(main, "chat_store", FakeChatStore())
@@ -331,7 +343,7 @@ def test_resuming_someone_elses_or_a_missing_chat_is_refused(client, monkeypatch
 
 def test_a_valid_connection_reaches_the_loop_with_its_chat_id(client, monkeypatch):
     async def user(websocket):
-        return USER
+        return auth.Session(user=USER, jti="j-1")
 
     monkeypatch.setattr(main, "get_user_from_websocket", user)
     monkeypatch.setattr(main, "chat_store", FakeChatStore())
@@ -339,8 +351,55 @@ def test_a_valid_connection_reaches_the_loop_with_its_chat_id(client, monkeypatc
         pass
     with client.websocket_connect("/api/ws/chat?ticket=t"):
         pass
-    assert client.loops == [("u-1", "existing-chat"), ("u-1", None)]
+    # The sign-in's jti travels with the socket, so the loop can re-check it per message.
+    assert client.loops == [("u-1", "existing-chat", "j-1"), ("u-1", None, "j-1")]
 
 
 def test_health_endpoint(client):
     assert client.get("/").json() == {"status": "ok", "service": "flyscout-api", "frontend": "see web/"}
+
+
+# --- the sign-in is re-checked before every message ---------------------------------------
+
+
+async def test_a_signed_out_session_ends_the_chat_at_its_next_message(h):
+    h.script(["first reply"])
+    ws = FakeWebSocket(["hello", "still there?"])
+
+    original = main.session_is_valid
+
+    async def flips_after_first(user, jti):
+        valid = len(h.validity_checks) < 1  # valid for message 1, revoked by message 2
+        h.validity_checks.append((user.id, jti))
+        return valid
+
+    main.session_is_valid = flips_after_first
+    try:
+        await main._run_chat_loop(ws, USER, chat_id="existing-chat", jti="j-1")
+    finally:
+        main.session_is_valid = original
+
+    assert h.contexts and len(h.contexts) == 1  # the agent ran for message 1 only
+    assert ws.sent[-1] == {"type": "error", "text": "Your session has ended - please sign in again."}
+    assert ws.closed_with == 4401
+    assert h.store.rows[-1][1] == "assistant"  # nothing was saved for the refused message
+
+
+async def test_every_message_checks_the_session_with_the_connections_jti(h):
+    h.script(["a"])
+    h.script(["b"])
+    await main._run_chat_loop(FakeWebSocket(["one", "two"]), USER, chat_id="existing-chat", jti="j-9")
+    assert h.validity_checks == [("u-1", "j-9"), ("u-1", "j-9")]
+
+
+async def test_blank_messages_do_not_trigger_a_session_check(h):
+    await main._run_chat_loop(FakeWebSocket(["", "   "]), USER, chat_id="existing-chat", jti="j-9")
+    assert h.validity_checks == []
+
+
+async def test_an_ended_session_is_refused_before_the_rate_limit_is_touched(h):
+    h.session_valid = False
+    ws = FakeWebSocket(["hello"])
+    await main._run_chat_loop(ws, USER, chat_id="existing-chat", jti="j-9")
+    assert ws.closed_with == 4401 and h.contexts == []
+    assert await rate_limit.chat_per_minute.blocked(USER.id) is None  # not even counted

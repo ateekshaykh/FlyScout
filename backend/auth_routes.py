@@ -7,7 +7,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, EmailStr, Field
 
-from auth import create_access_token, get_current_user, issue_ws_ticket
+from auth import Session, create_access_token, get_current_session, get_current_user, issue_ws_ticket
 import rate_limit
 from users import EmailAlreadyRegistered, User, user_store
 
@@ -99,12 +99,24 @@ async def update_profile(
 
 
 @router.post("/ws-ticket", response_model=WsTicketResponse)
-async def ws_ticket(current_user: User = Depends(get_current_user)) -> WsTicketResponse:
+async def ws_ticket(session: Session = Depends(get_current_session)) -> WsTicketResponse:
     """Short-lived, single-use credential for opening the chat WebSocket -
-    see auth.py for why the JWT itself never goes in the WS URL."""
-    if (wait := await rate_limit.ws_ticket_per_user.hit(current_user.id)) is not None:
+    see auth.py for why the JWT itself never goes in the WS URL. It remembers
+    which sign-in it came from, so signing out invalidates it too."""
+    if (wait := await rate_limit.ws_ticket_per_user.hit(session.user.id)) is not None:
         raise rate_limit.too_many_requests(wait, "Too many connection attempts.")
-    return WsTicketResponse(ticket=await issue_ws_ticket(current_user))
+    return WsTicketResponse(ticket=await issue_ws_ticket(session.user, session.jti))
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+async def logout(session: Session = Depends(get_current_session)) -> None:
+    """Signs out THIS sign-in only: its token stops working server-side right
+    away (other devices are untouched - see /logout-all for those). A second
+    call just gets a 401, since the token is already dead. A token issued
+    before jti existed can't be revoked one by one, so for it this is a
+    no-op until it expires."""
+    if session.jti and session.expires_at:
+        await user_store.revoke_token(session.user.id, session.jti, session.expires_at)
 
 
 @router.post("/logout-all", status_code=status.HTTP_204_NO_CONTENT)

@@ -96,12 +96,24 @@ click through to book on the real seller's own site. Built on the
   doesn't mean 20 redirect requests for one click).
 - **Auth**: real JWT auth against a Postgres `users` table (bcrypt-hashed
   passwords) - see [backend/auth.py](backend/auth.py), [backend/auth_routes.py](backend/auth_routes.py), [backend/users.py](backend/users.py).
-  - **Revocable tokens**: each JWT carries the user's `token_version`, and
-    every request checks it against the user's current row (one primary-key
-    lookup). `POST /api/auth/logout-all` (the "Sign out of all devices"
-    button in Edit profile) bumps the version, which invalidates every
-    outstanding token; a deleted user's tokens stop working too. An already-open
-    chat socket keeps running until it disconnects.
+  - **Revocable tokens**: each JWT carries the user's `token_version` and a
+    unique `jti`, and every request checks both against the database (one
+    primary-key lookup). Two ways to end a session, both effective at once:
+    - **Sign out** revokes just that sign-in (its `jti` goes into the
+      `revoked_tokens` table until it would have expired anyway, then is
+      pruned) - so a token copied out of browser storage is dead too, and the
+      user's other devices stay signed in. The browser clears itself locally
+      even if that request fails.
+    - **Sign out of all devices** (`POST /api/auth/logout-all`, a button in
+      Edit profile) bumps the version, which invalidates every outstanding
+      token; a deleted user's tokens stop working too.
+    - An **open chat** re-checks its sign-in before every message, so after
+      either kind of sign-out the next message gets "Your session has ended"
+      and the socket closes (code `4401`) - nothing is spent. A turn already
+      running at that moment finishes. This works across workers, since the
+      check is against the database. Tokens issued before `jti` existed can't
+      be revoked one at a time (they obey sign-out-everywhere and expire
+      within a week).
   - **WebSocket auth**: the JWT never goes in the WebSocket URL (URLs end up
     in logs). The frontend first calls `POST /api/auth/ws-ticket` for a
     30-second, single-use ticket and connects with `?ticket=`. Tickets live in
@@ -305,7 +317,7 @@ backend/
   auth.py            JWT issue/verify/revoke, single-use WebSocket tickets
   rate_limit.py      sliding-window limiters + the app's limits (see Architecture)
   shared_state.py    memory/Redis backends for rate-limit counters and WS tickets
-  auth_routes.py      /api/auth/register, /login, /me (GET + PATCH), /ws-ticket, /logout-all
+  auth_routes.py      /api/auth/register, /login, /me (GET + PATCH), /ws-ticket, /logout, /logout-all
   users.py           Postgres-backed user accounts (bcrypt)
   chats.py           Postgres-backed chat history (display-only - see Architecture)
   chats_routes.py    /api/chats, /api/chats/{id}/messages
@@ -316,7 +328,7 @@ backend/
   flight_search.py   search_flights / select_outbound_flight / get_booking_link /
                      get_reseller_options tools, flight-card builders
   tracing.py         optional Langfuse wiring
-  schema.sql         users, chats, chat_messages, user_preferences tables
+  schema.sql         users, revoked_tokens, chats, chat_messages, user_preferences tables
   data/airports.csv           source airport/city data
   data/airport_index.npz      generated embeddings index (gitignored)
   scripts/build_airport_index.py   CSV -> embeddings index builder - re-run whenever

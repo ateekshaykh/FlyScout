@@ -1,11 +1,12 @@
 """
 JWT issuance and verification for the FastAPI app.
 
-Tokens carry the user's id as the subject plus a `tv` (token version)
-claim. Every authenticated request re-reads the user row and rejects the
-token if the user is gone or their stored token_version has moved on - one
-cheap primary-key lookup buys real revocation ("sign out everywhere" bumps
-the version) and means a name change shows up immediately.
+Tokens carry the user's id as the subject, a `tv` (token version) and a
+`jti` (unique id). Every authenticated request re-reads the user row and
+rejects the token if the user is gone, their stored token_version has moved
+on ("sign out of all devices" bumps it), or this token's jti was revoked by a
+plain "Sign out" - one primary-key lookup buys real revocation, and means a
+name change shows up immediately.
 
 The chat WebSocket doesn't take the JWT at all: browsers can't set headers
 on a WS handshake, and a token in the URL ends up in server/proxy logs. It
@@ -16,6 +17,8 @@ from __future__ import annotations
 
 import datetime
 import os
+import secrets
+from dataclasses import dataclass
 
 import jwt
 from fastapi import Depends, HTTPException, WebSocket, status
@@ -45,6 +48,7 @@ def create_access_token(user: User) -> str:
     payload = {
         "sub": user.id,
         "tv": user.token_version,
+        "jti": secrets.token_hex(16),
         "iat": now,
         "exp": now + datetime.timedelta(days=ACCESS_TOKEN_EXPIRE_DAYS),
     }
@@ -63,31 +67,63 @@ def decode_access_token(token: str) -> dict:
         raise InvalidToken(str(e)) from e
 
 
-async def _user_for_token(token: str) -> User:
+@dataclass(frozen=True)
+class Session:
+    """One validated sign-in: who, which token (`jti`, None for tokens issued
+    before jti existed), and when it expires (None for a WebSocket session,
+    which borrows the sign-in it was ticketed from)."""
+
+    user: User
+    jti: str | None
+    expires_at: datetime.datetime | None = None
+
+
+async def _session_for_token(token: str) -> Session:
     """Validates signature/expiry, then checks the token against the user's
     CURRENT row. Raises InvalidToken for anything that shouldn't get in:
-    bad signature, expired, deleted user, or a revoked (stale-version) token.
-    Tokens issued before `tv` existed count as version 0, so they keep
-    working until the first revocation."""
+    bad signature, expired, deleted user, a stale token version, or a token
+    revoked by a plain sign-out. Tokens issued before `tv` existed count as
+    version 0 and tokens before `jti` can't be individually revoked, so both
+    keep working until their expiry or the first sign-out-everywhere."""
     claims = decode_access_token(token)
-    user = await user_store.get_by_id(claims.get("sub", ""))
+    jti = claims.get("jti")
+    user = await user_store.get_by_id_checking_revocation(claims.get("sub", ""), jti)
     if user is None or claims.get("tv", 0) != user.token_version:
         raise InvalidToken("Token is no longer valid")
-    return user
+    expires_at = datetime.datetime.fromtimestamp(claims["exp"], tz=datetime.timezone.utc)
+    return Session(user=user, jti=jti, expires_at=expires_at)
 
 
-# --- FastAPI dependency, for regular HTTP routes (Authorization: Bearer <token>) ---
+async def _user_for_token(token: str) -> User:
+    return (await _session_for_token(token)).user
+
+
+async def session_is_valid(user: User, jti: str | None) -> bool:
+    """Is this already-authenticated sign-in STILL valid? The chat loop asks
+    before every message, so a sign-out or revocation takes effect on an
+    open WebSocket at its next message without waiting for it to disconnect."""
+    fresh = await user_store.get_by_id_checking_revocation(user.id, jti)
+    return fresh is not None and fresh.token_version == user.token_version
+
+
+# --- FastAPI dependencies, for regular HTTP routes (Authorization: Bearer <token>) ---
+
+
+async def get_current_session(
+    credentials: HTTPAuthorizationCredentials | None = Depends(_security),
+) -> Session:
+    if credentials is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
+    try:
+        return await _session_for_token(credentials.credentials)
+    except InvalidToken as e:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(e)) from e
 
 
 async def get_current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(_security),
 ) -> User:
-    if credentials is None:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
-    try:
-        return await _user_for_token(credentials.credentials)
-    except InvalidToken as e:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(e)) from e
+    return (await get_current_session(credentials)).user
 
 
 # --- WebSocket auth: single-use tickets --------------------------------------
@@ -97,15 +133,15 @@ async def get_current_user(
 WS_TICKET_TTL_SECONDS = 30
 
 
-async def issue_ws_ticket(user: User) -> str:
-    claim = shared_state.TicketClaim(user_id=user.id, token_version=user.token_version)
+async def issue_ws_ticket(user: User, jti: str | None = None) -> str:
+    claim = shared_state.TicketClaim(user_id=user.id, token_version=user.token_version, jti=jti)
     return await shared_state.backends.tickets.issue(claim, WS_TICKET_TTL_SECONDS)
 
 
-async def get_user_from_websocket(websocket: WebSocket) -> User | None:
-    """Returns the User for a valid, unused ?ticket=, or None (caller should
-    close the socket). Redeeming consumes the ticket, so a URL that leaks
-    into a log can't be replayed."""
+async def get_user_from_websocket(websocket: WebSocket) -> Session | None:
+    """Returns the Session (user + the sign-in's jti) for a valid, unused
+    ?ticket=, or None (caller should close the socket). Redeeming consumes
+    the ticket, so a URL that leaks into a log can't be replayed."""
     ticket = websocket.query_params.get("ticket")
     if not ticket:
         return None
@@ -114,7 +150,7 @@ async def get_user_from_websocket(websocket: WebSocket) -> User | None:
         return None
     # The ticket was minted moments ago from a validated token, but the user
     # could have been revoked in between - re-check.
-    user = await user_store.get_by_id(claim.user_id)
+    user = await user_store.get_by_id_checking_revocation(claim.user_id, claim.jti)
     if user is None or user.token_version != claim.token_version:
         return None
-    return user
+    return Session(user=user, jti=claim.jti)
