@@ -334,3 +334,50 @@ async def test_the_apps_limiters_and_tickets_really_use_redis_when_configured():
     assert any(k.startswith("flyscout:rl:login_ip:") for k in keys)
     assert any(k.startswith("flyscout:ticket:") for k in keys)
     assert ticket not in "".join(keys)
+
+
+# --- housekeeping and the remaining fallback paths ---------------------------------------------
+
+
+async def test_memory_limiter_sweeps_keys_that_are_never_seen_again():
+    clock = Clock()
+    store = MemoryLimiterStore(clock)
+    for i in range(499):
+        await store.record("t", f"one-off-ip-{i}", 60)  # visitors who never come back
+    clock.now += 61
+    await store.record("t", "fresh", 60)  # the 500th write triggers the sweep
+    assert set(store._hits) == {("t", "fresh")}  # memory doesn't grow without bound
+
+
+async def test_memory_tickets_purge_expired_ones_when_new_ones_are_issued():
+    now = [100.0]
+    store = MemoryTicketStore(clock=lambda: now[0])
+    stale = await store.issue(CLAIM, 30)
+    now[0] += 31
+    await store.issue(CLAIM, 30)
+    assert len(store._tickets) == 1 and await store.redeem(stale) is None
+
+
+async def test_clearing_ticket_stores():
+    memory = MemoryTicketStore()
+    ticket = await memory.issue(CLAIM, 30)
+    await memory.clear()
+    assert await memory.redeem(ticket) is None
+
+    server = FakeAsyncRedis()
+    redis_store = RedisTicketStore(server)
+    ticket = await redis_store.issue(CLAIM, 30)
+    await redis_store.clear()
+    assert await redis_store.redeem(ticket) is None
+
+
+async def test_resilient_stores_survive_every_operation_while_redis_is_down():
+    limiter = ResilientLimiterStore(RedisLimiterStore(DownRedis()), MemoryLimiterStore(Clock()))
+    assert await limiter.blocked("t", "k", 1, 60) is None
+    await limiter.record("t", "k", 60)
+    assert await limiter.blocked("t", "k", 1, 60) is not None  # counted in the fallback
+
+    tickets = ResilientTicketStore(RedisTicketStore(DownRedis()), MemoryTicketStore())
+    ticket = await tickets.issue(CLAIM, 30)
+    await tickets.clear()  # Redis is dead: clearing must still work, and not raise
+    assert await tickets.redeem(ticket) is None

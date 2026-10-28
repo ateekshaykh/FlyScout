@@ -403,3 +403,62 @@ async def test_an_ended_session_is_refused_before_the_rate_limit_is_touched(h):
     await main._run_chat_loop(ws, USER, chat_id="existing-chat", jti="j-9")
     assert ws.closed_with == 4401 and h.contexts == []
     assert await rate_limit.chat_per_minute.blocked(USER.id) is None  # not even counted
+
+
+# --- failures outside a single turn, and the socket counter ----------------------------------
+
+
+class DropsMidStream(FakeWebSocket):
+    """The browser goes away while the reply is still streaming."""
+
+    async def send_json(self, data):
+        if data.get("type") == "text":
+            raise WebSocketDisconnect()
+        await super().send_json(data)
+
+
+async def test_a_disconnect_mid_reply_ends_the_loop_quietly(h):
+    h.script(["partial reply"])
+    ws = DropsMidStream(["hello"])
+    await main._run_chat_loop(ws, USER, chat_id="existing-chat")  # must return normally, not raise
+    assert "error" not in ws.types and "done" not in ws.types  # no pointless error frame to a dead socket
+
+
+async def test_a_failure_outside_a_turn_tells_the_user_and_is_saved(h, monkeypatch):
+    async def database_down(user, jti):
+        raise RuntimeError("database is down")
+
+    monkeypatch.setattr(main, "session_is_valid", database_down)
+    ws = FakeWebSocket(["hello"])
+    await main._run_chat_loop(ws, USER, chat_id="existing-chat")  # swallowed and reported, not a crash
+    assert ws.sent == [{"type": "error", "text": "Something went wrong on the server."}]
+    assert h.store.rows == [("existing-chat", "notice", {"text": "Something went wrong on the server.", "tone": "error"})]
+
+
+async def test_that_failure_is_still_survivable_when_the_socket_is_already_dead(h, monkeypatch):
+    async def database_down(user, jti):
+        raise RuntimeError("database is down")
+
+    class Dead(FakeWebSocket):
+        async def send_json(self, data):
+            raise RuntimeError("socket closed")
+
+    monkeypatch.setattr(main, "session_is_valid", database_down)
+    await main._run_chat_loop(Dead(["hello"]), USER, chat_id=None)  # nothing left to tell: must not raise
+
+
+def test_a_users_socket_count_goes_down_as_each_one_closes(client, monkeypatch):
+    async def user(websocket):
+        return auth.Session(user=USER, jti=None)
+
+    monkeypatch.setattr(main, "get_user_from_websocket", user)
+    monkeypatch.setattr(main, "chat_store", FakeChatStore())
+    monkeypatch.setattr(rate_limit, "MAX_SOCKETS_PER_USER", 2)
+    with client.websocket_connect("/api/ws/chat?ticket=a"):
+        with client.websocket_connect("/api/ws/chat?ticket=b"):
+            assert main._open_sockets == {USER.id: 2}
+            with pytest.raises(WebSocketDisconnect):  # a third is over the cap
+                with client.websocket_connect("/api/ws/chat?ticket=c"):
+                    pass
+        assert main._open_sockets == {USER.id: 1}  # one closed: counted down, not wiped
+    assert main._open_sockets == {}

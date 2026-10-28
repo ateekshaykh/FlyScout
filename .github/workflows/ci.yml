@@ -55,7 +55,8 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements*.txt
       - run: pip install -r requirements-dev.txt
-      - run: pytest -q -rs
+      # --cov enforces the floor in backend/.coveragerc (line + branch).
+      - run: pytest -q -rs --cov --cov-report=term-missing:skip-covered
 
   web:
     name: Web lint, types, tests, build

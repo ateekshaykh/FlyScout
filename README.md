@@ -242,7 +242,7 @@ backend.)
 ```bash
 # Backend - from backend/
 pip install -r requirements-dev.txt
-pytest
+pytest                 # add --cov for the coverage report
 
 # Frontend - from web/
 npm test          # Vitest + Testing Library (jsdom)
@@ -258,6 +258,9 @@ npm test          # Vitest + Testing Library (jsdom)
   data. They use `TEST_DATABASE_URL`, else `DATABASE_URL` (env or
   `backend/.env`), so `docker compose up -d postgres` is all they need. With
   no Postgres reachable they are **skipped** (shown as `s`), not failed.
+- **Coverage** is ~99% (line + branch) and CI fails below the floor in
+  `backend/.coveragerc`. It includes the app's real startup/shutdown against the
+  throwaway database, and the optional tracing setup.
 - **Frontend** (`web/src/**/*.test.ts(x)`): formatting helpers, the auth
   provider (session restore, 401 sign-out), `ChatPanel` driven through a fake
   WebSocket (streaming, tickets, reconnect backoff), and the landing-page

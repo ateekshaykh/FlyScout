@@ -62,6 +62,8 @@ def lookup(monkeypatch):
         "tokio": {1: 0.95, 0: 0.2},  # city index: closest to "Tokyo"
         "san fran": {3: 0.9, 2: 0.3},  # ...to "San Francisco"
         "nonsense": {i: 1.0 for i in range(dim)},  # equally (un)close to everything
+        "frisco intl": {6: 1.0},  # only the AIRPORT index has an entry out here: a city miss, an airport hit
+        "twin": {5: 1.0, 7: 1.0},  # equally close to two AIRPORTS (indices past the city index), so no city matches first
     }
     calls = []
 
@@ -237,3 +239,58 @@ def test_real_csv_has_the_airports_the_app_depends_on():
     lk._index_rows(airport_data.load_airport_rows())
     assert {"JFK", "BOM", "DEL", "LHR"} <= set(lk._by_iata)
     assert "NYC" in lk._by_city_iata
+
+
+# --- the airport-name semantic tier, and helpers ---------------------------------------
+
+
+async def test_semantic_falls_through_to_airport_names_when_no_city_is_close(lookup):
+    result = await lookup.resolve("frisco intl")
+    assert codes(result) == ["SFO"]
+    assert (result[0].level, result[0].match_type) == ("airport", "semantic")
+
+
+async def test_semantic_airport_ties_return_every_close_airport(lookup):
+    assert sorted(codes(await lookup.resolve("twin"))) == ["CVN", "STI"]
+
+
+def test_dedupe_by_code_drops_repeats_and_codeless_candidates():
+    from airport_lookup import Candidate
+
+    def cand(code):
+        return Candidate(code=code, level="airport", name="n", city_name="c", country_code="US", country_name="United States", match_type="semantic", score=50.0)
+
+    assert [c.code for c in AirportLookup._dedupe_by_code([cand("JFK"), cand("JFK"), cand(""), cand("LGA")])] == ["JFK", "LGA"]
+
+
+def test_a_city_group_with_no_usable_code_is_skipped_not_returned_blank():
+    lk = AirportLookup()
+    nameless = row(None, None, "Mystery Strip", "Nowhere", "ZZ", "Zedland")
+    assert lk._candidates_from_city_name_group([nameless], "city_name") == []
+
+
+async def test_embedding_vectors_are_normalized_and_sent_with_the_pinned_model():
+    from types import SimpleNamespace
+
+    sent = []
+
+    class Embeddings:
+        async def create(self, model, input):
+            sent.append((model, input))
+            return SimpleNamespace(data=[SimpleNamespace(embedding=[3.0, 4.0])])
+
+    lk = AirportLookup()
+    lk._client = SimpleNamespace(embeddings=Embeddings())
+    vector = await lk._embed_query("tokio")
+    assert np.allclose(vector, [0.6, 0.8]) and np.isclose(np.linalg.norm(vector), 1.0)  # cosine search needs unit vectors
+    assert sent == [(al.EMBEDDING_MODEL, ["tokio"])]
+
+
+def test_an_index_without_a_fingerprint_loads_but_warns(tmp_path, monkeypatch, caplog):
+    import logging
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-not-real")
+    index = _write_index(tmp_path / "old.npz")  # built before staleness checking existed
+    with caplog.at_level(logging.WARNING, logger="flyscout"):
+        AirportLookup().load(index)
+    assert any("no source_fingerprint" in r.message for r in caplog.records)

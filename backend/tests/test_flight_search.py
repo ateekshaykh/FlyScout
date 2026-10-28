@@ -190,3 +190,34 @@ async def test_booking_search_sends_the_token_alongside_the_original_params(monk
     monkeypatch.setattr(fs, "_run_search", capture)
     await fs._resolve_booking_link({"booking_token": "tok-9"}, {"engine": "google_flights", "currency": "INR"})
     assert seen == {"engine": "google_flights", "currency": "INR", "booking_token": "tok-9"}
+
+
+# --- the SerpAPI client and a malformed redirect page --------------------------------------
+
+
+async def test_serpapi_client_is_built_once_and_searches_run_off_the_event_loop(monkeypatch):
+    import threading
+
+    built = []
+
+    class FakeClient:
+        def __init__(self, api_key):
+            built.append(api_key)
+
+        def search(self, params):
+            return {"echo": params, "thread": threading.current_thread().name}
+
+    monkeypatch.setattr(fs.serpapi, "Client", FakeClient)
+    monkeypatch.setattr(fs, "_client", None)
+    monkeypatch.setenv("SERPAPI_API_KEY", "key-123")
+
+    first = await fs._run_search({"q": 1})
+    second = await fs._run_search({"q": 2})
+    assert built == ["key-123"]  # one client, reused
+    assert first["echo"] == {"q": 1} and second["echo"] == {"q": 2}
+    assert first["thread"] != threading.current_thread().name  # the blocking HTTP call didn't run on the event loop
+
+
+def test_meta_refresh_without_a_usable_content_attribute_yields_no_url():
+    for page in ('<meta http-equiv="refresh">', '<meta http-equiv="refresh" content="5">', '<meta name="viewport" content="width=device-width">'):
+        assert fs._extract_redirect_url(_httpx.Response(200, text=page)) is None

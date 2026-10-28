@@ -258,3 +258,12 @@ def test_socket_cap_rejects_extra_connections_and_frees_slots(monkeypatch):
     assert main._open_sockets == {}
     with client.websocket_connect("/api/ws/chat?ticket=t"):
         assert main._open_sockets == {USER.id: 1}
+
+
+def test_limits_read_from_the_environment_and_fall_back_when_the_value_is_garbage(monkeypatch):
+    monkeypatch.setenv("SOME_LIMIT", "7")
+    assert rate_limit._int_env("SOME_LIMIT", 15) == 7
+    monkeypatch.setenv("SOME_LIMIT", "lots")
+    assert rate_limit._int_env("SOME_LIMIT", 15) == 15  # a typo in .env must not stop the app from booting
+    monkeypatch.delenv("SOME_LIMIT")
+    assert rate_limit._int_env("SOME_LIMIT", 15) == 15
