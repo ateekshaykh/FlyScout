@@ -112,6 +112,9 @@ verify_email_per_ip = SlidingWindowLimiter("verify_email_ip", limit=20, window_s
 forgot_password_per_ip = SlidingWindowLimiter("forgot_ip", limit=10, window_seconds=60 * 60)
 forgot_password_per_email = SlidingWindowLimiter("forgot_email", limit=3, window_seconds=60 * 60)
 reset_password_per_ip = SlidingWindowLimiter("reset_ip", limit=20, window_seconds=60 * 60)
+# Wrong-password attempts at deleting an account, per user: a stolen session
+# token alone must not be enough to brute-force the password through this door.
+delete_account_failures = SlidingWindowLimiter("delete_fail", limit=5, window_seconds=15 * 60)
 resend_verification_per_user = SlidingWindowLimiter("resend_verify", limit=3, window_seconds=60 * 60)
 ws_ticket_per_user = SlidingWindowLimiter("ws_ticket", limit=30, window_seconds=60)
 

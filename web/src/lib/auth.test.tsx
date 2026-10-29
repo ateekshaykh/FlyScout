@@ -159,6 +159,24 @@ describe("AuthProvider", () => {
     expect(calls).toEqual([])
   })
 
+  it("deleteAccount sends the password, then signs out and forgets the session", async () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ token: "tok-1", user: USER }))
+    mount()
+    await act(() => ctx().deleteAccount("pw-pw-pw-pw"))
+    expect(calls.map((c) => `${c.method} ${c.url} ${c.auth}`)).toEqual(["post /api/auth/delete-account Bearer tok-1"])
+    expect(screen.getByTestId("who")).toHaveTextContent("signed out")
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull()
+  })
+
+  it("a refused deleteAccount (wrong password) keeps the user signed in - a 403 is not a dead session", async () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ token: "tok-1", user: USER }))
+    respond = () => ({ status: 403, data: { detail: "Incorrect password." } })
+    mount()
+    await expect(ctx().deleteAccount("wrong")).rejects.toBeTruthy()
+    expect(screen.getByTestId("who")).toHaveTextContent("Ada")
+    expect(localStorage.getItem(STORAGE_KEY)).not.toBeNull()
+  })
+
   it("logoutAll calls the server first, then signs out", async () => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ token: "tok-1", user: USER }))
     mount()

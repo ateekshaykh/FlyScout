@@ -16,6 +16,8 @@ export interface AuthContextValue {
   /** Re-reads the user from the server (e.g. after verifying their email). */
   refreshUser: () => Promise<void>
   logout: () => void
+  /** Permanently deletes the account (re-confirming the password), then signs out. */
+  deleteAccount: (password: string) => Promise<void>
   /** Revokes every session on every device (this one included), then signs out. */
   logoutAll: () => Promise<void>
 }

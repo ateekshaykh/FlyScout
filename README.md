@@ -128,6 +128,17 @@ click through to book on the real seller's own site. Built on the
     new password bumps the token version, so every existing session ends
     (the user signs in again), and marks the email verified - reading the
     message proves the address is theirs.
+  - **Account deletion** (`POST /api/auth/delete-account`, "Delete account" in
+    Edit profile): re-asks for the password, then deletes the user row, and
+    the schema's `ON DELETE CASCADE` takes their chats, messages, preferences
+    and pending email links with it. Every token dies with the row (other
+    devices get a 401; an open chat closes at its next message), and the
+    email can register again. A wrong password is a `403`, not a `401`, since
+    the frontend reads any 401 as "your session ended" and signs out. Wrong
+    passwords are limited to 5 per 15 min per user, so a stolen session can't
+    brute-force the password through this door. A short "your account was
+    deleted" email goes to the address on file, so a deletion by someone else
+    isn't silent.
   - **Email delivery** ([backend/email_service.py](backend/email_service.py))
     goes through [Brevo](https://www.brevo.com)'s transactional API: set
     `BREVO_API_KEY`, `EMAIL_FROM_ADDRESS` (a sender verified in Brevo) and
@@ -402,8 +413,8 @@ backend/
   auth.py            JWT issue/verify/revoke, single-use WebSocket tickets
   rate_limit.py      sliding-window limiters + the app's limits (see Architecture)
   shared_state.py    memory/Redis backends for rate-limit counters and WS tickets
-  auth_routes.py      /api/auth/register, /login, /me (GET + PATCH), /verify-email, /resend-verification, /forgot-password, /reset-password, /ws-ticket, /logout, /logout-all
-  email_service.py   transactional email through Brevo (verification, password reset)
+  auth_routes.py      /api/auth/register, /login, /me (GET + PATCH), /verify-email, /resend-verification, /forgot-password, /reset-password, /delete-account, /ws-ticket, /logout, /logout-all
+  email_service.py   transactional email through Brevo (verification, password reset, deletion notice)
   users.py           Postgres-backed user accounts (bcrypt)
   chats.py           Postgres-backed chat history (display-only - see Architecture)
   chats_routes.py    /api/chats, /api/chats/{id}/messages

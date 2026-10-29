@@ -87,3 +87,10 @@ async def test_password_reset_email_links_to_the_reset_page(brevo):
     assert body["subject"] == "Reset your FlyScout password"
     assert "https://app.flyscout.test/reset-password#token=rst456" in body["textContent"]
     assert "expires in 1 hour" in body["textContent"] and "ignore this email" in body["textContent"]
+
+
+async def test_the_goodbye_email_says_what_was_deleted(brevo):
+    await email_service.send_account_deleted_email("ada@example.com", "Ada")
+    body = json.loads(brevo.calls[0].content)
+    assert body["subject"] == "Your FlyScout account was deleted"
+    assert "has been deleted" in body["textContent"] and "If this wasn't you" in body["htmlContent"]

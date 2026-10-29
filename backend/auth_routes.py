@@ -48,6 +48,10 @@ class ResetPasswordRequest(BaseModel):
     password: str = Field(min_length=8, max_length=200)
 
 
+class DeleteAccountRequest(BaseModel):
+    password: str = Field(min_length=1, max_length=200)
+
+
 class WsTicketResponse(BaseModel):
     ticket: str
 
@@ -213,3 +217,22 @@ async def reset_password(body: ResetPasswordRequest, request: Request) -> None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="This link is invalid or has expired."
         )
+
+
+@router.post("/delete-account", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_account(
+    body: DeleteAccountRequest, background: BackgroundTasks, current_user: User = Depends(get_current_user)
+) -> None:
+    """Permanently deletes the signed-in user and all their data, after
+    re-asking for the password (a session alone isn't enough for something
+    irreversible). A wrong password is a 403, not a 401: the frontend treats a
+    401 as 'your session died' and signs out. Every token for the account dies
+    with the row, and an open chat closes at its next message."""
+    if (wait := await rate_limit.delete_account_failures.blocked(current_user.id)) is not None:
+        raise rate_limit.too_many_requests(wait, "Too many incorrect passwords.")
+    if not await user_store.password_matches(current_user.id, body.password):
+        await rate_limit.delete_account_failures.record(current_user.id)
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Incorrect password.")
+    await user_store.delete_user(current_user.id)
+    await rate_limit.delete_account_failures.reset(current_user.id)
+    background.add_task(email_service.send_account_deleted_email, current_user.email, current_user.name)

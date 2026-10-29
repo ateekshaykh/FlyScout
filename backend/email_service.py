@@ -84,6 +84,23 @@ async def send_verification_email(email: str, name: str, token: str, valid_for: 
     await send_email(email, name, "Confirm your FlyScout email", text, body_html)
 
 
+async def send_account_deleted_email(email: str, name: str) -> None:
+    """A heads-up for the address on file, so an account deleted by someone else
+    (a stolen session plus a guessed password) isn't silent."""
+    text = (
+        f"Hi {name},\n\nYour FlyScout account, with its chats and saved preferences, has been deleted.\n\n"
+        "If this wasn't you, someone had your password - there's nothing left to recover, "
+        "but you should change that password anywhere else you use it.\n\n- FlyScout"
+    )
+    body_html = (
+        f"<p>Hi {html.escape(name)},</p>"
+        "<p>Your FlyScout account, with its chats and saved preferences, has been deleted.</p>"
+        "<p>If this wasn't you, someone had your password - there's nothing left to recover, "
+        "but you should change that password anywhere else you use it.</p><p>- FlyScout</p>"
+    )
+    await send_email(email, name, "Your FlyScout account was deleted", text, body_html)
+
+
 async def send_password_reset_email(email: str, name: str, token: str, valid_for: str) -> None:
     text, body_html = _render(
         name,

@@ -127,6 +127,23 @@ async def test_reset_and_verification_links_are_kept_separately(db):
     assert await db.pool.fetchval("SELECT count(*) FROM email_tokens WHERE user_id = $1", user.id) == 2
 
 
+async def test_password_matches(db):
+    user = await make_user(db)
+    assert await db.users.password_matches(user.id, PW) is True
+    assert await db.users.password_matches(user.id, "wrong") is False
+    assert await db.users.password_matches(str(uuid.uuid4()), PW) is False  # no such user
+
+
+async def test_delete_user_is_idempotent_and_takes_their_pending_links_with_it(db):
+    user = await make_user(db)
+    other = await make_user(db, "bob@example.com", "Bob")
+    await db.users.create_email_token(user.id, EMAIL_VERIFICATION, HOUR)
+    await db.users.delete_user(user.id)
+    await db.users.delete_user(user.id)
+    assert await db.users.get_by_id(user.id) is None and await db.users.get_by_id(other.id) is not None
+    assert await db.pool.fetchval("SELECT count(*) FROM email_tokens") == 0
+
+
 async def test_update_name(db):
     user = await make_user(db)
     updated = await db.users.update_name(user.id, "  Ada B.  ")

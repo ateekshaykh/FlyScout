@@ -54,6 +54,11 @@ export async function resetPassword(token: string, password: string): Promise<vo
   await api.post("/api/auth/reset-password", { token, password })
 }
 
+/** Permanently deletes the signed-in account. Fails with 403 on a wrong password. */
+export async function deleteAccountWithPassword(password: string): Promise<void> {
+  await api.post("/api/auth/delete-account", { password })
+}
+
 export async function resendVerificationEmail(): Promise<void> {
   await api.post("/api/auth/resend-verification")
 }

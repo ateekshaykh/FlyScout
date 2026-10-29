@@ -189,6 +189,22 @@ class UserStore:
 
         return _row_to_user(row)
 
+    async def password_matches(self, user_id: str, password: str) -> bool:
+        """Does `password` unlock this user's account? For re-confirming a
+        signed-in user before something irreversible."""
+        assert self._pool is not None, "call connect() before password_matches()"
+        password_hash = await self._pool.fetchval("SELECT password_hash FROM users WHERE id = $1", user_id)
+        if password_hash is None:
+            return False
+        return bcrypt.checkpw(password.encode("utf-8"), password_hash.encode("ascii"))
+
+    async def delete_user(self, user_id: str) -> None:
+        """Deletes the account and, through the schema's ON DELETE CASCADE,
+        everything it owns: chats and their messages, preferences, revoked-token
+        rows and any pending emailed links. Idempotent."""
+        assert self._pool is not None, "call connect() before delete_user()"
+        await self._pool.execute("DELETE FROM users WHERE id = $1", user_id)
+
     async def get_by_email(self, email: str) -> User | None:
         assert self._pool is not None, "call connect() before get_by_email()"
         row = await self._pool.fetchrow(

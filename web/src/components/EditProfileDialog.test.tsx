@@ -91,6 +91,98 @@ describe("EditProfileDialog", () => {
     expect(await screen.findByLabelText("Name")).toHaveValue("Ada Lovelace")
   })
 
+  describe("Delete account", () => {
+    const reveal = async () => {
+      const user = userEvent.setup()
+      await user.click(await screen.findByRole("button", { name: "Delete account" }))
+      return user
+    }
+    const confirmButton = () => screen.getByRole("button", { name: "Permanently delete my account" })
+
+    it("is a two-step action: nothing is asked or deleted until it's revealed and a password is typed", async () => {
+      const deleteAccount = vi.fn().mockResolvedValue(undefined)
+      mount({ auth: authValue({ deleteAccount }) })
+      expect(await screen.findByText(/This can't be undone/)).toBeInTheDocument()
+      expect(screen.queryByLabelText("Confirm with your password")).not.toBeInTheDocument()
+      await reveal()
+      expect(confirmButton()).toBeDisabled() // no password yet
+      expect(deleteAccount).not.toHaveBeenCalled()
+    })
+
+    it("deletes with the typed password, and confirms with a toast", async () => {
+      const deleteAccount = vi.fn().mockResolvedValue(undefined)
+      mount({ auth: authValue({ deleteAccount }) })
+      const user = await reveal()
+      await user.type(screen.getByLabelText("Confirm with your password"), "hunter2-hunter2")
+      await user.click(confirmButton())
+      expect(deleteAccount).toHaveBeenCalledWith("hunter2-hunter2")
+      expect(await screen.findByText("Your account has been deleted")).toBeInTheDocument()
+    })
+
+    it("Enter in the password box deletes, and does not also submit the profile form", async () => {
+      const deleteAccount = vi.fn().mockResolvedValue(undefined)
+      const updateName = vi.fn()
+      mount({ auth: authValue({ deleteAccount, updateName }) })
+      const user = await reveal()
+      await user.type(screen.getByLabelText("Confirm with your password"), "hunter2-hunter2{Enter}")
+      expect(deleteAccount).toHaveBeenCalledWith("hunter2-hunter2")
+      expect(updateName).not.toHaveBeenCalled()
+    })
+
+    it("Enter with nothing typed does nothing", async () => {
+      const deleteAccount = vi.fn()
+      mount({ auth: authValue({ deleteAccount }) })
+      const user = await reveal()
+      await user.type(screen.getByLabelText("Confirm with your password"), "{Enter}")
+      expect(deleteAccount).not.toHaveBeenCalled()
+    })
+
+    it("says so while deleting, and can't be double-submitted", async () => {
+      const pending = deferred()
+      const deleteAccount = vi.fn().mockReturnValue(pending.promise)
+      mount({ auth: authValue({ deleteAccount }) })
+      const user = await reveal()
+      await user.type(screen.getByLabelText("Confirm with your password"), "pw-pw-pw-pw")
+      await user.click(confirmButton())
+      expect(screen.getByRole("button", { name: "Deleting…" })).toBeDisabled()
+      expect(screen.getByRole("button", { name: "Keep my account" })).toBeDisabled()
+      await act(async () => pending.resolve())
+    })
+
+    it("shows the server's reason for a wrong password and stays put, so it can be retried", async () => {
+      const deleteAccount = vi.fn().mockRejectedValue(
+        new AxiosError("x", "403", undefined, null, { data: { detail: "Incorrect password." }, status: 403, statusText: "", headers: {}, config: {} as InternalAxiosRequestConfig }),
+      )
+      mount({ auth: authValue({ deleteAccount }) })
+      const user = await reveal()
+      await user.type(screen.getByLabelText("Confirm with your password"), "nope")
+      await user.click(confirmButton())
+      expect(await screen.findByRole("alert")).toHaveTextContent("Incorrect password.")
+      expect(confirmButton()).toBeEnabled()
+      expect(screen.queryByText("Your account has been deleted")).not.toBeInTheDocument()
+    })
+
+    it("falls back to a generic message when the failure has no reason", async () => {
+      mount({ auth: authValue({ deleteAccount: vi.fn().mockRejectedValue(new Error("offline")) }) })
+      const user = await reveal()
+      await user.type(screen.getByLabelText("Confirm with your password"), "pw")
+      await user.click(confirmButton())
+      expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't delete your account - please try again.")
+    })
+
+    it("'Keep my account' backs out and forgets the typed password and any error", async () => {
+      mount({ auth: authValue({ deleteAccount: vi.fn().mockRejectedValue(new Error("offline")) }) })
+      const user = await reveal()
+      await user.type(screen.getByLabelText("Confirm with your password"), "pw")
+      await user.click(confirmButton())
+      await screen.findByRole("alert")
+      await user.click(screen.getByRole("button", { name: "Keep my account" }))
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+      await user.click(screen.getByRole("button", { name: "Delete account" }))
+      expect(screen.getByLabelText("Confirm with your password")).toHaveValue("")
+    })
+  })
+
   describe("Sign out of all devices", () => {
     it("revokes every session via the auth context", async () => {
       const logoutAll = vi.fn().mockResolvedValue(undefined)

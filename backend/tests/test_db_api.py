@@ -10,6 +10,7 @@ from fastapi import FastAPI
 import auth
 import auth_routes
 import email_service
+import rate_limit
 import chats_routes
 import preferences_routes
 
@@ -35,6 +36,10 @@ async def api(db, monkeypatch):
     async def capture_reset(email, name, token, valid_for):
         sent.append(("reset", email, token))
 
+    async def capture_deleted(email, name):
+        sent.append(("deleted", email, name))
+
+    monkeypatch.setattr(email_service, "send_account_deleted_email", capture_deleted)
     monkeypatch.setattr(email_service, "send_verification_email", capture_verification)
     monkeypatch.setattr(email_service, "send_password_reset_email", capture_reset)
 
@@ -443,3 +448,75 @@ async def test_reset_attempts_are_limited_per_ip(api):
     body = {"token": "x", "password": NEW_PW}
     codes = [(await api.post("/api/auth/reset-password", json=body)).status_code for _ in range(21)]
     assert codes[:20] == [400] * 20 and codes[20] == 429
+
+
+# --- account deletion ----------------------------------------------------------
+
+
+async def delete_account(api, headers, password=PW):
+    return await api.post("/api/auth/delete-account", headers=headers, json={"password": password})
+
+
+async def test_deleting_an_account_removes_the_user_and_everything_they_own(api):
+    user_id, headers = await register(api)
+    chat = await api.db.chats.create_chat(user_id, "Trip to Delhi")
+    await api.db.chats.append_message(chat.id, "user", text="hi")
+    await api.put("/api/preferences", headers=headers, json={"max_stops": 1, "preferred_airlines": [], "avoided_airlines": []})
+
+    assert (await delete_account(api, headers)).status_code == 204
+    pool = api.db.pool
+    for table in ("users", "chats", "chat_messages", "user_preferences", "email_tokens"):
+        assert await pool.fetchval(f"SELECT count(*) FROM {table}") == 0, table
+
+
+async def test_after_deleting_every_token_is_dead_and_the_login_is_gone(api):
+    _, phone = await register(api)
+    laptop = await second_sign_in(api)
+    await delete_account(api, phone)
+    assert (await api.get("/api/auth/me", headers=phone)).status_code == 401
+    assert (await api.get("/api/auth/me", headers=laptop)).status_code == 401  # other devices too
+    assert (await api.post("/api/auth/login", json={"email": "ada@example.com", "password": PW})).status_code == 401
+
+
+async def test_the_email_can_be_registered_again_afterwards(api):
+    _, headers = await register(api)
+    await delete_account(api, headers)
+    new_id, _ = await register(api)
+    assert new_id
+
+
+async def test_a_wrong_password_deletes_nothing_and_does_not_look_like_an_expired_session(api):
+    _, headers = await register(api)
+    r = await delete_account(api, headers, "not-my-password")
+    assert r.status_code == 403 and r.json()["detail"] == "Incorrect password."  # a 401 would sign the browser out
+    assert (await api.get("/api/auth/me", headers=headers)).status_code == 200
+
+
+async def test_deleting_needs_a_sign_in_and_a_password(api):
+    assert (await api.post("/api/auth/delete-account", json={"password": PW})).status_code == 401
+    _, headers = await register(api)
+    assert (await api.post("/api/auth/delete-account", headers=headers, json={})).status_code == 422
+    assert (await api.post("/api/auth/delete-account", headers=headers, json={"password": ""})).status_code == 422
+
+
+async def test_wrong_passwords_lock_the_delete_door_for_that_user_only(api):
+    _, ada = await register(api)
+    _, grace = await register(api, "grace@example.com", "Grace")
+    codes = [(await delete_account(api, ada, "wrong")).status_code for _ in range(6)]
+    assert codes == [403] * 5 + [429]
+    assert (await delete_account(api, ada)).status_code == 429  # even the right password waits out the lock
+    assert (await delete_account(api, grace)).status_code == 204
+
+
+async def test_a_good_delete_clears_the_failure_count(api):
+    _, ada = await register(api)
+    for _ in range(4):
+        await delete_account(api, ada, "wrong")
+    assert await rate_limit.delete_account_failures.blocked(auth.decode_access_token(ada["Authorization"].split()[1])["sub"]) is None
+    assert (await delete_account(api, ada)).status_code == 204
+
+
+async def test_a_goodbye_email_goes_to_the_address_on_file(api):
+    _, headers = await register(api)
+    await delete_account(api, headers)
+    assert ("deleted", "ada@example.com", "Ada") in api.sent
