@@ -120,6 +120,14 @@ click through to book on the real seller's own site. Built on the
     never reaches server logs. Nothing is blocked while an address is
     unverified - the dashboard just shows a banner with a "Resend email"
     button (3 per hour per user; asking again kills the previous link).
+  - **Password reset**: "Forgot password?" on the sign-in page emails a link
+    (`/reset-password#token=...`, valid 1 hour, single use, same hashed-token
+    machinery as verification). `POST /api/auth/forgot-password` answers `204`
+    whether or not the address has an account, and sends in a background task,
+    so neither the reply nor its timing reveals who is registered. Setting the
+    new password bumps the token version, so every existing session ends
+    (the user signs in again), and marks the email verified - reading the
+    message proves the address is theirs.
   - **Email delivery** ([backend/email_service.py](backend/email_service.py))
     goes through [Brevo](https://www.brevo.com)'s transactional API: set
     `BREVO_API_KEY`, `EMAIL_FROM_ADDRESS` (a sender verified in Brevo) and
@@ -139,7 +147,10 @@ click through to book on the real seller's own site. Built on the
   notice and keeps the socket open.
   - Sign-in: 10 attempts per 5 min per IP, and 5 *failed* attempts per 15 min
     per (IP, email) - keyed on the pair so a stranger can't lock someone out
-    of their own account. Registration: 5 per hour per IP. Verification-link redemption: 20 per hour per IP. WebSocket tickets:
+    of their own account. Registration: 5 per hour per IP. Verification-link redemption: 20 per hour per IP.
+    Password reset: 10 requests per hour per IP and 3 per address (counted
+    for unknown addresses too, so the limit can't be used to probe), and 20
+    reset attempts per hour per IP. WebSocket tickets:
     30 per minute per user.
   - Chat, per user: 15 messages per minute and 200 per day, messages over
     2,000 characters refused, and at most 5 open sockets per backend process
@@ -391,7 +402,7 @@ backend/
   auth.py            JWT issue/verify/revoke, single-use WebSocket tickets
   rate_limit.py      sliding-window limiters + the app's limits (see Architecture)
   shared_state.py    memory/Redis backends for rate-limit counters and WS tickets
-  auth_routes.py      /api/auth/register, /login, /me (GET + PATCH), /verify-email, /resend-verification, /ws-ticket, /logout, /logout-all
+  auth_routes.py      /api/auth/register, /login, /me (GET + PATCH), /verify-email, /resend-verification, /forgot-password, /reset-password, /ws-ticket, /logout, /logout-all
   email_service.py   transactional email through Brevo (verification, password reset)
   users.py           Postgres-backed user accounts (bcrypt)
   chats.py           Postgres-backed chat history (display-only - see Architecture)

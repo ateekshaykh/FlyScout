@@ -20,6 +20,7 @@ import bcrypt
 
 # What an emailed token is good for (email_tokens.purpose).
 EMAIL_VERIFICATION = "verify_email"
+PASSWORD_RESET = "reset_password"
 
 
 class EmailAlreadyRegistered(Exception):
@@ -195,7 +196,7 @@ class UserStore:
         )
         return _row_to_user(row) if row else None
 
-    # --- emailed one-time links (email verification) ------------------------------
+    # --- emailed one-time links (email verification, password reset) ------------------------------
 
     async def create_email_token(self, user_id: str, purpose: str, ttl: datetime.timedelta) -> str:
         """Mints a single-use token for `purpose` and returns it - the only time
@@ -235,6 +236,37 @@ class UserStore:
                 )
         return _row_to_user(row)
 
+    async def reset_password(self, token: str, new_password: str) -> User | None:
+        """Spends a password-reset token and sets the new password. None if the
+        token is unknown, used, expired or for another purpose.
+
+        Also ends every existing session (the token version moves on) - whoever
+        had the old password, or a stolen session, is out - and marks the email
+        verified, since reading the reset email proves the address is theirs."""
+        assert self._pool is not None, "call connect() before reset_password()"
+        password_hash = bcrypt.hashpw(new_password.encode("utf-8"), bcrypt.gensalt()).decode("ascii")
+        async with self._pool.acquire() as conn:
+            async with conn.transaction():
+                user_id = await conn.fetchval(
+                    "DELETE FROM email_tokens WHERE token_hash = $1 AND purpose = $2 AND expires_at > now() RETURNING user_id",
+                    _hash_token(token),
+                    PASSWORD_RESET,
+                )
+                if user_id is None:
+                    return None
+                row = await conn.fetchrow(
+                    f"""
+                    UPDATE users
+                    SET password_hash = $2,
+                        token_version = token_version + 1,
+                        email_verified_at = COALESCE(email_verified_at, now())
+                    WHERE id = $1
+                    RETURNING {_USER_COLUMNS}
+                    """,
+                    user_id,
+                    password_hash,
+                )
+        return _row_to_user(row)
 
 # Module-level singleton, matching airport_lookup.py's pattern - call
 # `await user_store.connect()` once at app startup before first use.

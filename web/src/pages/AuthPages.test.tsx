@@ -105,6 +105,18 @@ describe("Login", () => {
     expect(password).toHaveAttribute("type", "password")
   })
 
+  it("links to the password reset page", async () => {
+    renderApp(
+      <Routes>
+        <Route path="/login" element={<Login />} />
+        <Route path="/forgot-password" element={<div>the reset request page</div>} />
+      </Routes>,
+      { route: "/login", auth: authValue({ user: null }) },
+    )
+    await userEvent.setup().click(screen.getByRole("link", { name: "Forgot password?" }))
+    expect(await screen.findByText("the reset request page")).toBeInTheDocument()
+  })
+
   it("sets the tab title and links to registration", async () => {
     renderApp(pages, { route: "/login", auth: authValue({ user: null }) })
     expect(document.title).toBe("Sign in - FlyScout")

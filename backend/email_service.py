@@ -82,3 +82,15 @@ async def send_verification_email(email: str, name: str, token: str, valid_for: 
         f"This link works once and expires in {valid_for}. If you didn't create an account, ignore this email.",
     )
     await send_email(email, name, "Confirm your FlyScout email", text, body_html)
+
+
+async def send_password_reset_email(email: str, name: str, token: str, valid_for: str) -> None:
+    text, body_html = _render(
+        name,
+        "We got a request to reset your FlyScout password. Use the link below to choose a new one.",
+        "Reset my password",
+        _link("/reset-password", token),
+        f"This link works once and expires in {valid_for}. If you didn't ask for this, ignore this email - "
+        "your password hasn't changed.",
+    )
+    await send_email(email, name, "Reset your FlyScout password", text, body_html)

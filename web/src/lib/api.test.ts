@@ -14,6 +14,8 @@ import {
   logoutAllDevices,
   logoutThisDevice,
   registerUser,
+  requestPasswordReset,
+  resetPassword,
   resendVerificationEmail,
   updatePreferences,
   updateProfileName,
@@ -72,6 +74,15 @@ describe("the API client", () => {
       { method: "get", url: "/api/auth/me" },
       { method: "post", url: "/api/auth/verify-email", data: { token: "tok" } },
       { method: "post", url: "/api/auth/resend-verification" },
+    ])
+  })
+
+  it("asks for a reset link, and sets the new password with the emailed token", async () => {
+    await requestPasswordReset("a@example.com")
+    await resetPassword("tok", "new-passphrase")
+    expect(seen).toEqual([
+      { method: "post", url: "/api/auth/forgot-password", data: { email: "a@example.com" } },
+      { method: "post", url: "/api/auth/reset-password", data: { token: "tok", password: "new-passphrase" } },
     ])
   })
 

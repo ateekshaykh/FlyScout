@@ -11,7 +11,7 @@ import pytest
 
 from chats import derive_title
 from preferences import Preferences
-from users import EMAIL_VERIFICATION, EmailAlreadyRegistered
+from users import EMAIL_VERIFICATION, PASSWORD_RESET, EmailAlreadyRegistered
 
 PW = "correct-horse-battery"
 
@@ -99,6 +99,32 @@ async def test_a_new_token_replaces_the_users_previous_one_and_prunes_expired_on
     assert await db.pool.fetchval("SELECT count(*) FROM email_tokens") == 1  # bob's stale one is gone too
     assert await db.users.verify_email(first) is None and await db.users.verify_email(stale) is None
     assert (await db.users.verify_email(second)).id == ada.id
+
+
+async def test_resetting_a_password_swaps_the_hash_ends_old_sessions_and_spends_the_token(db):
+    user = await make_user(db)
+    token = await db.users.create_email_token(user.id, PASSWORD_RESET, HOUR)
+    updated = await db.users.reset_password(token, "a-brand-new-passphrase")
+    assert updated.token_version == user.token_version + 1 and updated.email_verified is True
+    assert await db.users.verify_credentials("ada@example.com", PW) is None
+    assert (await db.users.verify_credentials("ada@example.com", "a-brand-new-passphrase")).id == user.id
+    assert await db.users.reset_password(token, "yet-another-passphrase") is None
+
+
+async def test_a_bad_reset_token_changes_nothing(db):
+    user = await make_user(db)
+    expired = await db.users.create_email_token(user.id, PASSWORD_RESET, -HOUR)
+    wrong_purpose = await db.users.create_email_token(user.id, EMAIL_VERIFICATION, HOUR)
+    for token in (expired, wrong_purpose, "never-issued"):
+        assert await db.users.reset_password(token, "a-brand-new-passphrase") is None
+    assert (await db.users.verify_credentials("ada@example.com", PW)).token_version == 0
+
+
+async def test_reset_and_verification_links_are_kept_separately(db):
+    user = await make_user(db)
+    await db.users.create_email_token(user.id, EMAIL_VERIFICATION, HOUR)
+    await db.users.create_email_token(user.id, PASSWORD_RESET, HOUR)  # must not displace the verification link
+    assert await db.pool.fetchval("SELECT count(*) FROM email_tokens WHERE user_id = $1", user.id) == 2
 
 
 async def test_update_name(db):

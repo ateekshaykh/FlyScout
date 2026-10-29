@@ -32,7 +32,11 @@ async def api(db, monkeypatch):
     async def capture_verification(email, name, token, valid_for):
         sent.append(("verify", email, token))
 
+    async def capture_reset(email, name, token, valid_for):
+        sent.append(("reset", email, token))
+
     monkeypatch.setattr(email_service, "send_verification_email", capture_verification)
+    monkeypatch.setattr(email_service, "send_password_reset_email", capture_reset)
 
     app = FastAPI()
     for router in (auth_routes.router, chats_routes.router, preferences_routes.router):
@@ -324,4 +328,118 @@ async def test_resend_is_rate_limited(api):
 
 async def test_verify_attempts_are_rate_limited_per_ip(api):
     codes = [(await api.post("/api/auth/verify-email", json={"token": "x"})).status_code for _ in range(21)]
+    assert codes[:20] == [400] * 20 and codes[20] == 429
+
+
+# --- password reset ------------------------------------------------------------
+
+NEW_PW = "a-brand-new-passphrase"
+
+
+def reset_tokens(api):
+    return [token for kind, _, token in api.sent if kind == "reset"]
+
+
+async def forgot(api, email="ada@example.com"):
+    return await api.post("/api/auth/forgot-password", json={"email": email})
+
+
+async def test_forgot_password_emails_a_link_that_sets_a_new_password(api):
+    await register(api)
+    assert (await forgot(api)).status_code == 204
+    assert [(k, to) for k, to, _ in api.sent if k == "reset"] == [("reset", "ada@example.com")]
+
+    r = await api.post("/api/auth/reset-password", json={"token": reset_tokens(api)[0], "password": NEW_PW})
+    assert r.status_code == 204
+    old = await api.post("/api/auth/login", json={"email": "ada@example.com", "password": PW})
+    new = await api.post("/api/auth/login", json={"email": "ada@example.com", "password": NEW_PW})
+    assert (old.status_code, new.status_code) == (401, 200)
+
+
+async def test_forgot_password_looks_the_same_for_an_unknown_address(api):
+    known = await forgot(api, "nobody@example.com")
+    assert known.status_code == 204 and known.content == b"" and reset_tokens(api) == []  # nothing sent, nothing said
+
+
+async def test_forgot_password_finds_the_account_whatever_the_casing(api):
+    await register(api)
+    await forgot(api, "ADA@Example.com")
+    assert len(reset_tokens(api)) == 1
+
+
+async def test_forgot_password_validates_the_address(api):
+    assert (await forgot(api, "not-an-email")).status_code == 422
+
+
+async def test_a_reset_link_works_once(api):
+    await register(api)
+    await forgot(api)
+    token = reset_tokens(api)[0]
+    assert (await api.post("/api/auth/reset-password", json={"token": token, "password": NEW_PW})).status_code == 204
+    again = await api.post("/api/auth/reset-password", json={"token": token, "password": "another-passphrase"})
+    assert again.status_code == 400 and "invalid or has expired" in again.json()["detail"]
+    assert (await api.post("/api/auth/login", json={"email": "ada@example.com", "password": NEW_PW})).status_code == 200
+
+
+async def test_expired_garbage_and_wrong_purpose_links_cannot_reset(api):
+    await register(api)  # leaves a verification token behind, which must not double as a reset token
+    verification = api.sent[0][2]
+    await forgot(api)
+    reset = reset_tokens(api)[0]
+    attempts = [verification, "nonsense"]
+    for token in attempts:
+        assert (await api.post("/api/auth/reset-password", json={"token": token, "password": NEW_PW})).status_code == 400
+    await api.db.pool.execute("UPDATE email_tokens SET expires_at = now() - interval '1 minute' WHERE purpose = 'reset_password'")
+    assert (await api.post("/api/auth/reset-password", json={"token": reset, "password": NEW_PW})).status_code == 400
+    assert (await api.post("/api/auth/login", json={"email": "ada@example.com", "password": PW})).status_code == 200
+
+
+async def test_the_new_password_is_validated_before_the_link_is_spent(api):
+    await register(api)
+    await forgot(api)
+    token = reset_tokens(api)[0]
+    assert (await api.post("/api/auth/reset-password", json={"token": token, "password": "short"})).status_code == 422
+    assert (await api.post("/api/auth/reset-password", json={"token": token, "password": NEW_PW})).status_code == 204
+
+
+async def test_resetting_signs_out_every_existing_session(api):
+    _, headers = await register(api)
+    await forgot(api)
+    await api.post("/api/auth/reset-password", json={"token": reset_tokens(api)[0], "password": NEW_PW})
+    assert (await api.get("/api/auth/me", headers=headers)).status_code == 401
+    fresh = await api.post("/api/auth/login", json={"email": "ada@example.com", "password": NEW_PW})
+    assert (await api.get("/api/auth/me", headers={"Authorization": f"Bearer {fresh.json()['access_token']}"})).status_code == 200
+
+
+async def test_resetting_also_verifies_the_email_because_the_user_read_the_message(api):
+    await register(api)
+    await forgot(api)
+    await api.post("/api/auth/reset-password", json={"token": reset_tokens(api)[0], "password": NEW_PW})
+    fresh = await api.post("/api/auth/login", json={"email": "ada@example.com", "password": NEW_PW})
+    assert fresh.json()["user"]["email_verified"] is True
+
+
+async def test_a_second_request_replaces_the_first_link(api):
+    await register(api)
+    await forgot(api)
+    await forgot(api)
+    first, second = reset_tokens(api)
+    assert (await api.post("/api/auth/reset-password", json={"token": first, "password": NEW_PW})).status_code == 400
+    assert (await api.post("/api/auth/reset-password", json={"token": second, "password": NEW_PW})).status_code == 204
+
+
+async def test_forgot_password_is_limited_per_address_even_for_unknown_ones(api):
+    codes = [(await forgot(api, "nobody@example.com")).status_code for _ in range(4)]
+    assert codes == [204, 204, 204, 429]
+    assert (await forgot(api, "someone-else@example.com")).status_code == 204  # a different address is unaffected
+
+
+async def test_forgot_password_is_limited_per_ip(api):
+    codes = [(await forgot(api, f"user{i}@example.com")).status_code for i in range(11)]
+    assert codes[:10] == [204] * 10 and codes[10] == 429
+
+
+async def test_reset_attempts_are_limited_per_ip(api):
+    body = {"token": "x", "password": NEW_PW}
+    codes = [(await api.post("/api/auth/reset-password", json=body)).status_code for _ in range(21)]
     assert codes[:20] == [400] * 20 and codes[20] == 429

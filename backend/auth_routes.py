@@ -12,9 +12,10 @@ from pydantic import BaseModel, EmailStr, Field
 import email_service
 from auth import Session, create_access_token, get_current_session, get_current_user, issue_ws_ticket
 import rate_limit
-from users import EMAIL_VERIFICATION, EmailAlreadyRegistered, User, user_store
+from users import EMAIL_VERIFICATION, PASSWORD_RESET, EmailAlreadyRegistered, User, user_store
 
 VERIFICATION_TTL = datetime.timedelta(hours=24)
+PASSWORD_RESET_TTL = datetime.timedelta(hours=1)
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -36,6 +37,15 @@ class UpdateProfileRequest(BaseModel):
 
 class VerifyEmailRequest(BaseModel):
     token: str = Field(min_length=1, max_length=200)
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(min_length=1, max_length=200)
+    password: str = Field(min_length=8, max_length=200)
 
 
 class WsTicketResponse(BaseModel):
@@ -70,6 +80,16 @@ async def _send_verification_email(user: User) -> None:
     """Background task: mint a fresh link (replacing any earlier one) and email it."""
     token = await user_store.create_email_token(user.id, EMAIL_VERIFICATION, VERIFICATION_TTL)
     await email_service.send_verification_email(user.email, user.name, token, "24 hours")
+
+
+async def _send_password_reset_email(email: str) -> None:
+    """Background task. Runs after the response, so how long it takes (or
+    whether the address even has an account) can't be told from the reply."""
+    user = await user_store.get_by_email(email)
+    if user is None:
+        return
+    token = await user_store.create_email_token(user.id, PASSWORD_RESET, PASSWORD_RESET_TTL)
+    await email_service.send_password_reset_email(user.email, user.name, token, "1 hour")
 
 
 @router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
@@ -168,3 +188,28 @@ async def resend_verification(
         raise rate_limit.too_many_requests(wait, "A verification email was sent recently.")
     if not current_user.email_verified:
         background.add_task(_send_verification_email, current_user)
+
+
+@router.post("/forgot-password", status_code=status.HTTP_204_NO_CONTENT)
+async def forgot_password(body: ForgotPasswordRequest, request: Request, background: BackgroundTasks) -> None:
+    """Emails a reset link if the address has an account. The answer is the
+    same 204 either way - anything else would let a stranger test which emails
+    are registered. The limits count every request, known address or not, for
+    the same reason."""
+    if (wait := await rate_limit.forgot_password_per_ip.hit(rate_limit.client_ip(request))) is not None:
+        raise rate_limit.too_many_requests(wait, "Too many password reset requests from this network.")
+    if (wait := await rate_limit.forgot_password_per_email.hit(body.email.strip().lower())) is not None:
+        raise rate_limit.too_many_requests(wait, "A reset email was requested for this address recently.")
+    background.add_task(_send_password_reset_email, body.email)
+
+
+@router.post("/reset-password", status_code=status.HTTP_204_NO_CONTENT)
+async def reset_password(body: ResetPasswordRequest, request: Request) -> None:
+    """Sets a new password from the emailed link. Every existing session ends;
+    the user signs in again with the new password."""
+    if (wait := await rate_limit.reset_password_per_ip.hit(rate_limit.client_ip(request))) is not None:
+        raise rate_limit.too_many_requests(wait, "Too many attempts.")
+    if await user_store.reset_password(body.token, body.password) is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="This link is invalid or has expired."
+        )

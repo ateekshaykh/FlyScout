@@ -79,3 +79,11 @@ async def test_a_network_failure_is_logged_not_raised(brevo, caplog):
 def test_app_url_defaults_to_the_vite_dev_server(monkeypatch):
     monkeypatch.delenv("APP_URL", raising=False)
     assert email_service.app_url() == "http://localhost:5173"
+
+
+async def test_password_reset_email_links_to_the_reset_page(brevo):
+    await email_service.send_password_reset_email("ada@example.com", "Ada", "rst456", "1 hour")
+    body = json.loads(brevo.calls[0].content)
+    assert body["subject"] == "Reset your FlyScout password"
+    assert "https://app.flyscout.test/reset-password#token=rst456" in body["textContent"]
+    assert "expires in 1 hour" in body["textContent"] and "ignore this email" in body["textContent"]

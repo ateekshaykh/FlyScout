@@ -45,6 +45,15 @@ export async function verifyEmail(token: string): Promise<AuthUser> {
   return data
 }
 
+/** Asks for a reset link. The answer is the same whether or not the address has an account. */
+export async function requestPasswordReset(email: string): Promise<void> {
+  await api.post("/api/auth/forgot-password", { email })
+}
+
+export async function resetPassword(token: string, password: string): Promise<void> {
+  await api.post("/api/auth/reset-password", { token, password })
+}
+
 export async function resendVerificationEmail(): Promise<void> {
   await api.post("/api/auth/resend-verification")
 }
