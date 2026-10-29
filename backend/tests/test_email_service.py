@@ -1,0 +1,81 @@
+"""Brevo sending: what we post, and that no failure ever escapes."""
+import json
+
+import httpx
+import pytest
+
+import email_service
+
+
+@pytest.fixture
+def brevo(monkeypatch):
+    """Routes email_service's HTTP client to a handler. The fixture value has
+    `.calls` (every request made) and `.respond` (swap it to change the reply)."""
+
+    class Brevo:
+        calls: list[httpx.Request] = []
+
+        def respond(self, request):
+            return httpx.Response(201, json={"messageId": "<1@x>"})
+
+    fake = Brevo()
+    fake.calls = []
+
+    def handler(request):
+        fake.calls.append(request)
+        return fake.respond(request)
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        email_service.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw)
+    )
+    monkeypatch.setenv("BREVO_API_KEY", "xkeysib-test")
+    monkeypatch.setenv("EMAIL_FROM_ADDRESS", "no-reply@flyscout.test")
+    monkeypatch.setenv("APP_URL", "https://app.flyscout.test/")
+    return fake
+
+
+async def test_posts_the_message_to_brevo_with_the_api_key(brevo):
+    await email_service.send_verification_email("ada@example.com", "Ada", "tok123", "24 hours")
+    (request,) = brevo.calls
+    assert str(request.url) == email_service.BREVO_URL and request.headers["api-key"] == "xkeysib-test"
+    body = json.loads(request.content)
+    assert body["sender"] == {"name": "FlyScout", "email": "no-reply@flyscout.test"}
+    assert body["to"] == [{"email": "ada@example.com", "name": "Ada"}]
+    link = "https://app.flyscout.test/verify-email#token=tok123"  # fragment: never reaches server logs
+    assert link in body["textContent"] and link in body["htmlContent"]
+
+
+async def test_names_are_escaped_in_the_html_body(brevo):
+    await email_service.send_verification_email("x@example.com", "<script>alert(1)</script>", "t", "24 hours")
+    body = json.loads(brevo.calls[0].content)
+    assert "<script>" not in body["htmlContent"] and "&lt;script&gt;" in body["htmlContent"]
+
+
+async def test_without_an_api_key_it_logs_instead_of_sending(brevo, monkeypatch, caplog):
+    monkeypatch.delenv("BREVO_API_KEY")
+    with caplog.at_level("WARNING", logger="flyscout.email"):
+        await email_service.send_verification_email("ada@example.com", "Ada", "tok123", "24 hours")
+    assert brevo.calls == [] and "tok123" in caplog.text and "BREVO_API_KEY" in caplog.text
+
+
+async def test_a_brevo_error_is_logged_not_raised(brevo, caplog):
+    brevo.respond = lambda request: httpx.Response(401, json={"message": "Key not found"})
+    with caplog.at_level("ERROR", logger="flyscout.email"):
+        await email_service.send_verification_email("ada@example.com", "Ada", "t", "24 hours")
+    assert "Brevo refused" in caplog.text
+
+
+async def test_a_network_failure_is_logged_not_raised(brevo, caplog):
+    def boom(request):
+        raise httpx.ConnectError("no route")
+
+    brevo.respond = boom
+    with caplog.at_level("ERROR", logger="flyscout.email"):
+        await email_service.send_verification_email("ada@example.com", "Ada", "t", "24 hours")
+    assert "Brevo refused" in caplog.text
+
+
+def test_app_url_defaults_to_the_vite_dev_server(monkeypatch):
+    monkeypatch.delenv("APP_URL", raising=False)
+    assert email_service.app_url() == "http://localhost:5173"

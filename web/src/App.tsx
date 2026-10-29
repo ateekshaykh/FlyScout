@@ -11,6 +11,7 @@ import Landing from "@/pages/Landing"
 import Login from "@/pages/Login"
 import NotFound from "@/pages/NotFound"
 import Register from "@/pages/Register"
+import VerifyEmail from "@/pages/VerifyEmail"
 
 // Lazy - this pulls in react-markdown/remark-gfm (the biggest chunk of the
 // whole app, per the build's own size warning) purely for rendering the
@@ -44,6 +45,7 @@ export default function App() {
               <Route path="/" element={<Landing />} />
               <Route path="/login" element={<Login />} />
               <Route path="/register" element={<Register />} />
+              <Route path="/verify-email" element={<VerifyEmail />} />
               {/* :chatId is optional in effect - both routes render the same
                   Dashboard, which reads useParams().chatId (undefined on
                   the bare path) to know whether it's showing a specific

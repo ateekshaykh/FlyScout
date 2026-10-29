@@ -14,6 +14,8 @@ export interface AuthUser {
   id: string
   name: string
   email: string
+  // Absent on sessions stored before verification existed - read as "not verified".
+  email_verified?: boolean
 }
 
 export interface AuthResponse {
@@ -30,6 +32,21 @@ export async function registerUser(name: string, email: string, password: string
 export async function loginUser(email: string, password: string): Promise<AuthResponse> {
   const { data } = await api.post<AuthResponse>("/api/auth/login", { email, password })
   return data
+}
+
+export async function getMe(): Promise<AuthUser> {
+  const { data } = await api.get<AuthUser>("/api/auth/me")
+  return data
+}
+
+/** Redeems the token from the verification email. Needs no sign-in. */
+export async function verifyEmail(token: string): Promise<AuthUser> {
+  const { data } = await api.post<AuthUser>("/api/auth/verify-email", { token })
+  return data
+}
+
+export async function resendVerificationEmail(): Promise<void> {
+  await api.post("/api/auth/resend-verification")
 }
 
 export async function updateProfileName(name: string): Promise<AuthResponse> {

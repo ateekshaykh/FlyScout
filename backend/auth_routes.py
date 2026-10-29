@@ -4,12 +4,17 @@ Registration/login HTTP endpoints, mounted on the main FastAPI app.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+import datetime
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from pydantic import BaseModel, EmailStr, Field
 
+import email_service
 from auth import Session, create_access_token, get_current_session, get_current_user, issue_ws_ticket
 import rate_limit
-from users import EmailAlreadyRegistered, User, user_store
+from users import EMAIL_VERIFICATION, EmailAlreadyRegistered, User, user_store
+
+VERIFICATION_TTL = datetime.timedelta(hours=24)
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -29,6 +34,10 @@ class UpdateProfileRequest(BaseModel):
     name: str = Field(min_length=1, max_length=200)
 
 
+class VerifyEmailRequest(BaseModel):
+    token: str = Field(min_length=1, max_length=200)
+
+
 class WsTicketResponse(BaseModel):
     ticket: str
 
@@ -37,6 +46,7 @@ class UserOut(BaseModel):
     id: str
     name: str
     email: str
+    email_verified: bool = False
 
 
 class TokenResponse(BaseModel):
@@ -48,12 +58,22 @@ class TokenResponse(BaseModel):
 def _token_response(user: User) -> TokenResponse:
     return TokenResponse(
         access_token=create_access_token(user),
-        user=UserOut(id=user.id, name=user.name, email=user.email),
+        user=_user_out(user),
     )
 
 
+def _user_out(user: User) -> UserOut:
+    return UserOut(id=user.id, name=user.name, email=user.email, email_verified=user.email_verified)
+
+
+async def _send_verification_email(user: User) -> None:
+    """Background task: mint a fresh link (replacing any earlier one) and email it."""
+    token = await user_store.create_email_token(user.id, EMAIL_VERIFICATION, VERIFICATION_TTL)
+    await email_service.send_verification_email(user.email, user.name, token, "24 hours")
+
+
 @router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
-async def register(body: RegisterRequest, request: Request) -> TokenResponse:
+async def register(body: RegisterRequest, request: Request, background: BackgroundTasks) -> TokenResponse:
     if (wait := await rate_limit.register_per_ip.hit(rate_limit.client_ip(request))) is not None:
         raise rate_limit.too_many_requests(wait, "Too many sign-ups from this network.")
     try:
@@ -62,6 +82,7 @@ async def register(body: RegisterRequest, request: Request) -> TokenResponse:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="An account with this email already exists."
         ) from None
+    background.add_task(_send_verification_email, user)
     return _token_response(user)
 
 
@@ -84,7 +105,7 @@ async def login(body: LoginRequest, request: Request) -> TokenResponse:
 
 @router.get("/me", response_model=UserOut)
 async def me(current_user: User = Depends(get_current_user)) -> UserOut:
-    return UserOut(id=current_user.id, name=current_user.name, email=current_user.email)
+    return _user_out(current_user)
 
 
 @router.patch("/me", response_model=TokenResponse)
@@ -123,3 +144,27 @@ async def logout(session: Session = Depends(get_current_session)) -> None:
 async def logout_all(current_user: User = Depends(get_current_user)) -> None:
     """Revokes every token issued to this user (all devices, this one too)."""
     await user_store.revoke_all_tokens(current_user.id)
+
+
+@router.post("/verify-email", response_model=UserOut)
+async def verify_email(body: VerifyEmailRequest, request: Request) -> UserOut:
+    """Redeems the link from the verification email. Needs no sign-in: people
+    open these on whichever device their mail is on."""
+    if (wait := await rate_limit.verify_email_per_ip.hit(rate_limit.client_ip(request))) is not None:
+        raise rate_limit.too_many_requests(wait, "Too many attempts.")
+    user = await user_store.verify_email(body.token)
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="This link is invalid or has expired."
+        )
+    return _user_out(user)
+
+
+@router.post("/resend-verification", status_code=status.HTTP_204_NO_CONTENT)
+async def resend_verification(
+    background: BackgroundTasks, current_user: User = Depends(get_current_user)
+) -> None:
+    if (wait := await rate_limit.resend_verification_per_user.hit(current_user.id)) is not None:
+        raise rate_limit.too_many_requests(wait, "A verification email was sent recently.")
+    if not current_user.email_verified:
+        background.add_task(_send_verification_email, current_user)

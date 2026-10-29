@@ -1,4 +1,4 @@
--- FlyScout - schema: users, revoked_tokens, chats, chat_messages, user_preferences
+-- FlyScout - schema: users, email_tokens, revoked_tokens, chats, chat_messages, user_preferences
 --
 -- Run against a fresh database, and re-run any time after pulling changes -
 -- every statement is idempotent, which is also how an existing database
@@ -26,6 +26,20 @@ CREATE TABLE IF NOT EXISTS users (
 -- Separate ALTER so databases created before this column existed pick it up
 -- by simply re-running this file.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0;
+
+-- NULL until the user opens the link emailed to them.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMPTZ;
+
+-- One-time links we email out (email verification, password reset). Only a
+-- hash of the token is stored; the raw value exists in the email alone.
+CREATE TABLE IF NOT EXISTS email_tokens (
+    token_hash  TEXT PRIMARY KEY,
+    user_id     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    purpose     TEXT NOT NULL,
+    expires_at  TIMESTAMPTZ NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_email_tokens_user_purpose ON email_tokens (user_id, purpose);
 
 -- Individually revoked sign-ins (a plain "Sign out"): the token's `jti` claim,
 -- kept until the token would have expired anyway (after that it's rejected by

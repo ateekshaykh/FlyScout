@@ -108,6 +108,8 @@ def too_many_requests(retry_after: float, message: str) -> HTTPException:
 login_per_ip = SlidingWindowLimiter("login_ip", limit=10, window_seconds=5 * 60)
 login_failures = SlidingWindowLimiter("login_fail", limit=5, window_seconds=15 * 60)
 register_per_ip = SlidingWindowLimiter("register_ip", limit=5, window_seconds=60 * 60)
+verify_email_per_ip = SlidingWindowLimiter("verify_email_ip", limit=20, window_seconds=60 * 60)
+resend_verification_per_user = SlidingWindowLimiter("resend_verify", limit=3, window_seconds=60 * 60)
 ws_ticket_per_user = SlidingWindowLimiter("ws_ticket", limit=30, window_seconds=60)
 
 # Chat: per user, since each message can spend OpenAI + SerpAPI quota.

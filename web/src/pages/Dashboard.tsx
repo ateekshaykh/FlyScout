@@ -5,6 +5,7 @@ import { PanelLeft } from "lucide-react"
 import { ChatPanel } from "@/components/ChatPanel"
 import { Sidebar } from "@/components/Sidebar"
 import { Button } from "@/components/ui/button"
+import { VerifyEmailBanner } from "@/components/VerifyEmailBanner"
 import type { RouteInfo } from "@/lib/flights"
 import { useDocumentTitle } from "@/lib/useDocumentTitle"
 
@@ -138,6 +139,7 @@ export default function Dashboard() {
       )}
 
       <main className="flex min-w-0 flex-1 flex-col bg-background">
+        <VerifyEmailBanner />
         <header className="flex items-center gap-3 border-b border-border px-4 py-3">
           <Button
             variant="ghost"

@@ -9,6 +9,7 @@ from fastapi import FastAPI
 
 import auth
 import auth_routes
+import email_service
 import chats_routes
 import preferences_routes
 
@@ -25,11 +26,20 @@ async def api(db, monkeypatch):
     ):
         monkeypatch.setattr(module, name, store)
 
+    # Emails the app "sends" land here as (kind, address, token) instead of going out.
+    sent = []
+
+    async def capture_verification(email, name, token, valid_for):
+        sent.append(("verify", email, token))
+
+    monkeypatch.setattr(email_service, "send_verification_email", capture_verification)
+
     app = FastAPI()
     for router in (auth_routes.router, chats_routes.router, preferences_routes.router):
         app.include_router(router)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         client.db = db
+        client.sent = sent
         yield client
 
 
@@ -46,7 +56,7 @@ async def register(api, email="ada@example.com", name="Ada"):
 async def test_register_then_me(api):
     user_id, headers = await register(api)
     me = (await api.get("/api/auth/me", headers=headers)).json()
-    assert me == {"id": user_id, "name": "Ada", "email": "ada@example.com"}
+    assert me == {"id": user_id, "name": "Ada", "email": "ada@example.com", "email_verified": False}
 
 
 async def test_register_duplicate_email_is_a_409(api):
@@ -257,3 +267,61 @@ async def test_logout_all_still_revokes_everything_including_future_checks(api):
     await api.post("/api/auth/logout-all", headers=laptop)
     assert (await api.get("/api/auth/me", headers=phone)).status_code == 401
     assert (await api.get("/api/auth/me", headers=laptop)).status_code == 401
+
+
+# --- email verification ------------------------------------------------------
+
+
+async def test_registering_sends_a_verification_email_and_the_link_verifies(api):
+    _, headers = await register(api)
+    assert [(kind, to) for kind, to, _ in api.sent] == [("verify", "ada@example.com")]
+    token = api.sent[0][2]
+
+    assert (await api.get("/api/auth/me", headers=headers)).json()["email_verified"] is False
+    r = await api.post("/api/auth/verify-email", json={"token": token})  # no sign-in needed
+    assert r.status_code == 200 and r.json()["email_verified"] is True
+    assert (await api.get("/api/auth/me", headers=headers)).json()["email_verified"] is True
+
+
+async def test_a_verification_link_works_once(api):
+    await register(api)
+    token = api.sent[0][2]
+    assert (await api.post("/api/auth/verify-email", json={"token": token})).status_code == 200
+    again = await api.post("/api/auth/verify-email", json={"token": token})
+    assert again.status_code == 400 and "invalid or has expired" in again.json()["detail"]
+
+
+async def test_garbage_and_expired_verification_links_are_refused(api):
+    await register(api)
+    assert (await api.post("/api/auth/verify-email", json={"token": "nonsense"})).status_code == 400
+    assert (await api.post("/api/auth/verify-email", json={"token": ""})).status_code == 422
+    await api.db.pool.execute("UPDATE email_tokens SET expires_at = now() - interval '1 minute'")
+    assert (await api.post("/api/auth/verify-email", json={"token": api.sent[0][2]})).status_code == 400
+
+
+async def test_resending_replaces_the_old_link(api):
+    _, headers = await register(api)
+    assert (await api.post("/api/auth/resend-verification", headers=headers)).status_code == 204
+    old, new = api.sent[0][2], api.sent[1][2]
+    assert old != new
+    assert (await api.post("/api/auth/verify-email", json={"token": old})).status_code == 400
+    assert (await api.post("/api/auth/verify-email", json={"token": new})).status_code == 200
+
+
+async def test_resend_is_a_quiet_no_op_once_verified_and_needs_a_sign_in(api):
+    _, headers = await register(api)
+    await api.post("/api/auth/verify-email", json={"token": api.sent[0][2]})
+    assert (await api.post("/api/auth/resend-verification", headers=headers)).status_code == 204
+    assert len(api.sent) == 1
+    assert (await api.post("/api/auth/resend-verification")).status_code == 401
+
+
+async def test_resend_is_rate_limited(api):
+    _, headers = await register(api)
+    codes = [(await api.post("/api/auth/resend-verification", headers=headers)).status_code for _ in range(4)]
+    assert codes == [204, 204, 204, 429]
+
+
+async def test_verify_attempts_are_rate_limited_per_ip(api):
+    codes = [(await api.post("/api/auth/verify-email", json={"token": "x"})).status_code for _ in range(21)]
+    assert codes[:20] == [400] * 20 and codes[20] == 429

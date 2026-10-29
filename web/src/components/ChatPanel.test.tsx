@@ -59,6 +59,7 @@ const auth: AuthContextValue = {
   updateName: vi.fn(),
   logout: vi.fn(),
   logoutAll: vi.fn(),
+  refreshUser: vi.fn(),
 }
 
 function flightCard(overrides: Partial<FlightCardData> = {}): FlightCardData {

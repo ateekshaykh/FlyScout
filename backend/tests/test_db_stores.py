@@ -2,6 +2,7 @@
 throwaway database - see conftest.py. These cover what stubs can't: the SQL,
 constraints, cascades and ordering."""
 import asyncio
+import datetime
 import uuid
 
 import asyncpg
@@ -10,7 +11,7 @@ import pytest
 
 from chats import derive_title
 from preferences import Preferences
-from users import EmailAlreadyRegistered
+from users import EMAIL_VERIFICATION, EmailAlreadyRegistered
 
 PW = "correct-horse-battery"
 
@@ -42,6 +43,62 @@ async def test_verify_credentials(db):
     assert (await db.users.verify_credentials("  ADA@Example.com ", PW)).id == created.id  # email is normalized
     assert await db.users.verify_credentials("ada@example.com", "wrong") is None
     assert await db.users.verify_credentials("nobody@example.com", PW) is None  # same answer as a wrong password
+
+
+async def test_new_users_start_unverified(db):
+    user = await make_user(db)
+    assert user.email_verified is False and (await db.users.get_by_id(user.id)).email_verified is False
+
+
+async def test_get_by_email_is_case_insensitive(db):
+    user = await make_user(db)
+    assert (await db.users.get_by_email("  ADA@example.com ")).id == user.id
+    assert await db.users.get_by_email("nobody@example.com") is None
+
+
+# --- emailed tokens -------------------------------------------------------------
+
+HOUR = datetime.timedelta(hours=1)
+
+
+async def test_email_tokens_are_stored_hashed(db):
+    user = await make_user(db)
+    token = await db.users.create_email_token(user.id, EMAIL_VERIFICATION, HOUR)
+    stored = await db.pool.fetchval("SELECT token_hash FROM email_tokens WHERE user_id = $1", user.id)
+    assert stored != token and token not in stored
+
+
+async def test_verifying_with_a_token_marks_the_email_verified_and_spends_it(db):
+    user = await make_user(db)
+    token = await db.users.create_email_token(user.id, EMAIL_VERIFICATION, HOUR)
+    verified = await db.users.verify_email(token)
+    assert verified.id == user.id and verified.email_verified is True
+    assert await db.users.verify_email(token) is None
+    assert await db.pool.fetchval("SELECT count(*) FROM email_tokens") == 0
+
+
+async def test_an_expired_or_unknown_token_verifies_nothing(db):
+    user = await make_user(db)
+    token = await db.users.create_email_token(user.id, EMAIL_VERIFICATION, -HOUR)
+    assert await db.users.verify_email(token) is None
+    assert await db.users.verify_email("never-issued") is None
+    assert (await db.users.get_by_id(user.id)).email_verified is False
+
+
+async def test_a_token_only_works_for_its_own_purpose(db):
+    user = await make_user(db)
+    token = await db.users.create_email_token(user.id, "something_else", HOUR)
+    assert await db.users.verify_email(token) is None
+
+
+async def test_a_new_token_replaces_the_users_previous_one_and_prunes_expired_ones(db):
+    ada, bob = await make_user(db), await make_user(db, "bob@example.com", "Bob")
+    stale = await db.users.create_email_token(bob.id, EMAIL_VERIFICATION, -HOUR)
+    first = await db.users.create_email_token(ada.id, EMAIL_VERIFICATION, HOUR)
+    second = await db.users.create_email_token(ada.id, EMAIL_VERIFICATION, HOUR)
+    assert await db.pool.fetchval("SELECT count(*) FROM email_tokens") == 1  # bob's stale one is gone too
+    assert await db.users.verify_email(first) is None and await db.users.verify_email(stale) is None
+    assert (await db.users.verify_email(second)).id == ada.id
 
 
 async def test_update_name(db):

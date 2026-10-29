@@ -6,6 +6,7 @@ import {
   api,
   deleteChat,
   getChatMessages,
+  getMe,
   getPreferences,
   getWsTicket,
   listChats,
@@ -13,8 +14,10 @@ import {
   logoutAllDevices,
   logoutThisDevice,
   registerUser,
+  resendVerificationEmail,
   updatePreferences,
   updateProfileName,
+  verifyEmail,
 } from "./api"
 
 type Seen = { method?: string; url?: string; data?: unknown; auth?: string }
@@ -57,6 +60,18 @@ describe("the API client", () => {
       { method: "post", url: "/api/auth/register", data: { name: "Ada", email: "a@example.com", password: "pw-pw-pw-pw" } },
       { method: "post", url: "/api/auth/login", data: { email: "a@example.com", password: "pw-pw-pw-pw" } },
       { method: "patch", url: "/api/auth/me", data: { name: "Ada B." } },
+    ])
+  })
+
+  it("reads the current user, redeems an emailed verification token and asks for a fresh link", async () => {
+    reply = { id: "u", name: "Ada", email: "a@example.com", email_verified: true }
+    expect(await getMe()).toEqual(reply)
+    expect(await verifyEmail("tok")).toEqual(reply)
+    await resendVerificationEmail()
+    expect(seen).toEqual([
+      { method: "get", url: "/api/auth/me" },
+      { method: "post", url: "/api/auth/verify-email", data: { token: "tok" } },
+      { method: "post", url: "/api/auth/resend-verification" },
     ])
   })
 

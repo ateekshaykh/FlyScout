@@ -111,7 +111,11 @@ def api(monkeypatch):
         return USER
 
     monkeypatch.setattr(auth_routes.user_store, "verify_credentials", verify)
+    async def no_email(user):
+        pass
+
     monkeypatch.setattr(auth_routes.user_store, "create_user", create)
+    monkeypatch.setattr(auth_routes, "_send_verification_email", no_email)  # these tests are about the limits
     return TestClient(app)
 
 

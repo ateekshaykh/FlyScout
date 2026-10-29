@@ -110,6 +110,21 @@ describe("AuthProvider", () => {
     expect(api.defaults.headers.common.Authorization).toBe("Bearer tok-3")
   })
 
+  it("refreshUser re-reads the profile and keeps the same token", async () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ token: "tok-1", user: USER }))
+    respond = () => ({ status: 200, data: { ...USER, email_verified: true } })
+    mount()
+    await act(() => ctx().refreshUser())
+    expect(calls.map((c) => `${c.method} ${c.url} ${c.auth}`)).toEqual(["get /api/auth/me Bearer tok-1"])
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!)).toEqual({ token: "tok-1", user: { ...USER, email_verified: true } })
+  })
+
+  it("refreshUser while signed out does nothing", async () => {
+    mount()
+    await act(() => ctx().refreshUser())
+    expect(calls).toEqual([])
+  })
+
   it("logout clears the session and the header", () => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ token: "tok-1", user: USER }))
     mount()

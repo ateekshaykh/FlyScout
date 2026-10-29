@@ -7,7 +7,7 @@ import { AuthContext, type AuthContextValue } from "@/lib/auth-context"
 import { ProtectedRoute } from "./ProtectedRoute"
 
 function value(user: AuthContextValue["user"]): AuthContextValue {
-  return { user, token: user ? "t" : null, login: vi.fn(), register: vi.fn(), updateName: vi.fn(), logout: vi.fn(), logoutAll: vi.fn() }
+  return { user, token: user ? "t" : null, login: vi.fn(), register: vi.fn(), updateName: vi.fn(), logout: vi.fn(), logoutAll: vi.fn(), refreshUser: vi.fn() }
 }
 
 function renderAt(user: AuthContextValue["user"]) {

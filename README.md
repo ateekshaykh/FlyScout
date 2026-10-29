@@ -114,6 +114,19 @@ click through to book on the real seller's own site. Built on the
       check is against the database. Tokens issued before `jti` existed can't
       be revoked one at a time (they obey sign-out-everywhere and expire
       within a week).
+  - **Email verification**: registering emails a one-time link
+    (`/verify-email#token=...`, valid 24 hours). The token is a random string
+    stored only as a SHA-256 hash, single use, and in the URL *fragment* so it
+    never reaches server logs. Nothing is blocked while an address is
+    unverified - the dashboard just shows a banner with a "Resend email"
+    button (3 per hour per user; asking again kills the previous link).
+  - **Email delivery** ([backend/email_service.py](backend/email_service.py))
+    goes through [Brevo](https://www.brevo.com)'s transactional API: set
+    `BREVO_API_KEY`, `EMAIL_FROM_ADDRESS` (a sender verified in Brevo) and
+    `APP_URL` (the frontend's address, for the links) in `backend/.env`. With
+    no key set nothing is sent and the message - link included - is logged,
+    which is how to try the flows locally. A Brevo failure is logged, never
+    surfaced: emails go out as background tasks.
   - **WebSocket auth**: the JWT never goes in the WebSocket URL (URLs end up
     in logs). The frontend first calls `POST /api/auth/ws-ticket` for a
     30-second, single-use ticket and connects with `?ticket=`. Tickets live in
@@ -126,7 +139,7 @@ click through to book on the real seller's own site. Built on the
   notice and keeps the socket open.
   - Sign-in: 10 attempts per 5 min per IP, and 5 *failed* attempts per 15 min
     per (IP, email) - keyed on the pair so a stranger can't lock someone out
-    of their own account. Registration: 5 per hour per IP. WebSocket tickets:
+    of their own account. Registration: 5 per hour per IP. Verification-link redemption: 20 per hour per IP. WebSocket tickets:
     30 per minute per user.
   - Chat, per user: 15 messages per minute and 200 per day, messages over
     2,000 characters refused, and at most 5 open sockets per backend process
@@ -196,7 +209,8 @@ notepad .env
 # Fill in: OPENAI_API_KEY, SERPAPI_API_KEY. DATABASE_URL is already correct
 # for the docker-compose Postgres above. JWT_SECRET_KEY needs any random
 # value (e.g. `python -c "import secrets; print(secrets.token_hex(32))"`).
-# Leave the LANGFUSE_* lines blank to skip tracing.
+# Leave the LANGFUSE_* lines blank to skip tracing. Email (BREVO_API_KEY,
+# EMAIL_FROM_ADDRESS, APP_URL) can stay blank locally: emails are logged instead.
 
 # 4. Create the tables (safe to re-run - also how an existing database picks
 # up newer columns, e.g. users.token_version)
@@ -377,7 +391,8 @@ backend/
   auth.py            JWT issue/verify/revoke, single-use WebSocket tickets
   rate_limit.py      sliding-window limiters + the app's limits (see Architecture)
   shared_state.py    memory/Redis backends for rate-limit counters and WS tickets
-  auth_routes.py      /api/auth/register, /login, /me (GET + PATCH), /ws-ticket, /logout, /logout-all
+  auth_routes.py      /api/auth/register, /login, /me (GET + PATCH), /verify-email, /resend-verification, /ws-ticket, /logout, /logout-all
+  email_service.py   transactional email through Brevo (verification, password reset)
   users.py           Postgres-backed user accounts (bcrypt)
   chats.py           Postgres-backed chat history (display-only - see Architecture)
   chats_routes.py    /api/chats, /api/chats/{id}/messages
@@ -388,7 +403,7 @@ backend/
   flight_search.py   search_flights / select_outbound_flight / get_booking_link /
                      get_reseller_options tools, flight-card builders
   tracing.py         optional Langfuse wiring
-  schema.sql         users, revoked_tokens, chats, chat_messages, user_preferences tables
+  schema.sql         users, email_tokens, revoked_tokens, chats, chat_messages, user_preferences tables
   data/airports.csv           source airport/city data
   data/airport_index.npz      generated embeddings index (gitignored)
   scripts/build_airport_index.py   CSV -> embeddings index builder - re-run whenever

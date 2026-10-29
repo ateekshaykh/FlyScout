@@ -13,6 +13,8 @@ export interface AuthContextValue {
   login: (email: string, password: string) => Promise<void>
   register: (name: string, email: string, password: string) => Promise<void>
   updateName: (name: string) => Promise<void>
+  /** Re-reads the user from the server (e.g. after verifying their email). */
+  refreshUser: () => Promise<void>
   logout: () => void
   /** Revokes every session on every device (this one included), then signs out. */
   logoutAll: () => Promise<void>

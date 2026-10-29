@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react"
 import type { ReactNode } from "react"
 
-import { api, loginUser, logoutAllDevices, logoutThisDevice, registerUser, updateProfileName } from "./api"
+import { api, getMe, loginUser, logoutAllDevices, logoutThisDevice, registerUser, updateProfileName } from "./api"
 import { AuthContext, type AuthContextValue, type StoredAuth } from "./auth-context"
 
 const STORAGE_KEY = "flyscout.auth"
@@ -74,6 +74,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       async updateName(name) {
         const res = await updateProfileName(name)
         persist({ token: res.access_token, user: res.user })
+      },
+      async refreshUser() {
+        if (!auth) return
+        // Keep the token we have: it's still the valid one, only the profile changed.
+        persist({ token: auth.token, user: await getMe() })
       },
       logout() {
         // Revoke the token server-side, but never make signing out depend on
