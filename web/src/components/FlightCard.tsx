@@ -100,8 +100,8 @@ export function FlightCard({
 
   return (
     <div
-      className={`flex flex-col gap-3 rounded-2xl border p-5 shadow-sm transition ${
-        isNotBookable ? "border-dashed border-border bg-muted" : "border-border bg-card hover:shadow-md dark:hover:shadow-none"
+      className={`flex flex-col gap-3 rounded-2xl p-5 transition ${
+        isNotBookable ? "border-dashed border-border bg-muted/60 backdrop-blur-md" : "glass hover:shadow-md dark:hover:shadow-none"
       }`}
     >
       {(isCheapest || isFastest || onShowResellers) && (

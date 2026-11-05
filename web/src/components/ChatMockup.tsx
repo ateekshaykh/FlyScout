@@ -44,7 +44,7 @@ function Bubbles({ block }: { block: BubbleBlock }) {
     case "assistant":
       return (
         <div className="flex justify-start">
-          <div className="max-w-[80%] rounded-2xl rounded-bl-sm border border-border bg-background px-4 py-2 text-left text-sm text-foreground">
+          <div className="max-w-[80%] rounded-2xl rounded-bl-sm border border-border bg-background/60 px-4 py-2 text-left text-sm text-foreground">
             {block.text}
           </div>
         </div>
@@ -53,7 +53,7 @@ function Bubbles({ block }: { block: BubbleBlock }) {
       // Same three bouncing dots as the real chat's pending indicator.
       return (
         <div className="flex justify-start">
-          <div className="flex items-center gap-1 rounded-2xl rounded-bl-sm border border-border bg-background px-4 py-3">
+          <div className="flex items-center gap-1 rounded-2xl rounded-bl-sm border border-border bg-background/60 px-4 py-3">
             <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground [animation-delay:-0.3s]" />
             <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground [animation-delay:-0.15s]" />
             <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground" />
@@ -67,7 +67,7 @@ function Bubbles({ block }: { block: BubbleBlock }) {
 // independent price of its own) once a leg is picked. Fixed sample data.
 function OutboundCard() {
   return (
-    <div className="flex flex-col gap-3 rounded-2xl border border-dashed border-border bg-muted p-4 text-left sm:flex-row sm:items-center sm:justify-between">
+    <div className="flex flex-col gap-3 rounded-2xl border border-dashed border-border bg-muted/50 p-4 text-left sm:flex-row sm:items-center sm:justify-between">
       <div className="flex items-center gap-2 sm:w-28 sm:shrink-0">
         <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-blue-500" />
         <div>
@@ -97,7 +97,7 @@ function OutboundCard() {
 // to be both cheapest and fastest.
 function ReturnCard({ selectHint }: { selectHint: boolean }) {
   return (
-    <div className="flex flex-col gap-3 rounded-2xl border border-border bg-background p-4 text-left">
+    <div className="flex flex-col gap-3 rounded-2xl border border-border bg-background/60 p-4 text-left">
       <div className="flex flex-wrap items-center gap-2">
         <Badge
           variant="outline"
@@ -266,7 +266,7 @@ export function ChatMockup() {
   }, [started])
 
   return (
-    <div ref={rootRef} className="overflow-hidden rounded-3xl border border-border bg-card shadow-xl">
+    <div ref={rootRef} className="glass-strong overflow-hidden rounded-3xl">
       {/* macOS-style traffic-light window chrome - purely decorative. */}
       <div className="flex items-center gap-1.5 border-b border-border px-4 py-3">
         <span className="h-2.5 w-2.5 rounded-full bg-[#FF5F57]" />
@@ -300,7 +300,7 @@ export function ChatMockup() {
             window reads as a live chat even before and after the typing. */}
         <div
           className={cn(
-            "mx-6 mb-6 flex items-center gap-2 rounded-2xl border bg-background p-2 transition-colors",
+            "mx-6 mb-6 flex items-center gap-2 rounded-2xl border bg-background/60 p-2 transition-colors",
             reduced ? "border-border" : "border-ring/60 ring-3 ring-ring/20",
           )}
         >

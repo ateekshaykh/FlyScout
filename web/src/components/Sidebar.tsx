@@ -110,7 +110,7 @@ export function Sidebar({ onNewChat, onClose, activeChatId, onSelectChat, chatsV
   }
 
   return (
-    <aside className="fixed inset-y-0 left-0 z-40 flex h-full w-60 shrink-0 flex-col border-r border-border bg-background md:static md:z-auto">
+    <aside className="fixed inset-y-0 left-0 z-40 flex h-full w-60 shrink-0 flex-col glass-bar border-r border-border md:static md:z-auto">
       <div className="flex items-center gap-2 px-4 py-4">
         <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-[var(--brand-from)] to-[var(--brand-to)]">
           <Plane className="h-4 w-4 -rotate-45 text-white" />

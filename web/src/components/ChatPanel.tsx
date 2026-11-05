@@ -393,7 +393,7 @@ export function ChatPanel({ chatId, onRouteUpdate, onChatMeta }: ChatPanelProps)
                   type="button"
                   onClick={() => sendMessage(text)}
                   disabled={!connected}
-                  className="flex items-center gap-2 rounded-full border border-border bg-card px-4 py-2 text-sm text-foreground outline-none transition hover:border-primary/50 hover:bg-muted focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50"
+                  className="flex items-center gap-2 glass rounded-full px-4 py-2 text-sm text-foreground outline-none transition hover:border-primary/50 hover:bg-muted focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50"
                 >
                   <Icon className="h-3.5 w-3.5 text-primary" />
                   {text}
@@ -415,7 +415,7 @@ export function ChatPanel({ chatId, onRouteUpdate, onChatMeta }: ChatPanelProps)
           if (item.kind === "assistant") {
             return (
               <div key={item.id} className="flex justify-start">
-                <div className="prose prose-sm dark:prose-invert max-w-[80%] rounded-2xl rounded-bl-sm border border-border bg-card px-4 py-2 text-card-foreground">
+                <div className="prose prose-sm dark:prose-invert max-w-[80%] glass rounded-2xl rounded-bl-sm px-4 py-2 text-card-foreground">
                   <ReactMarkdown
                     remarkPlugins={[remarkGfm]}
                     components={{
@@ -481,7 +481,7 @@ export function ChatPanel({ chatId, onRouteUpdate, onChatMeta }: ChatPanelProps)
               return url ? [{ ...seller, url }] : []
             })
             return (
-              <div key={item.id} className="overflow-hidden rounded-2xl border border-border bg-card">
+              <div key={item.id} className="glass overflow-hidden rounded-2xl">
                 <p className="border-b border-border px-4 py-2.5 text-xs font-medium text-muted-foreground">
                   {sellers.length > 0 ? "Sellers for this flight, cheapest first:" : "No bookable sellers found for this flight."}
                 </p>
@@ -524,7 +524,7 @@ export function ChatPanel({ chatId, onRouteUpdate, onChatMeta }: ChatPanelProps)
             way to distinguish "thinking" from "waiting on a tool call". */}
         {pending && !currentAssistantId.current && (
           <div className="flex justify-start">
-            <div className="flex items-center gap-1 rounded-2xl rounded-bl-sm border border-border bg-card px-4 py-3">
+            <div className="flex items-center gap-1 glass rounded-2xl rounded-bl-sm px-4 py-3">
               <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground [animation-delay:-0.3s]" />
               <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground [animation-delay:-0.15s]" />
               <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground" />
@@ -544,7 +544,7 @@ export function ChatPanel({ chatId, onRouteUpdate, onChatMeta }: ChatPanelProps)
             className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium outline-none transition focus-visible:ring-3 focus-visible:ring-ring/50 ${
               preferencesApplied
                 ? "border-primary/30 bg-primary/10 text-primary"
-                : "border-border bg-card text-muted-foreground hover:border-primary/50 hover:text-foreground"
+                : "glass text-muted-foreground hover:text-foreground"
             }`}
           >
             <SlidersHorizontal className="h-3 w-3" />
@@ -556,7 +556,7 @@ export function ChatPanel({ chatId, onRouteUpdate, onChatMeta }: ChatPanelProps)
       <form
         ref={formRef}
         onSubmit={handleSubmit}
-        className="mx-4 mb-4 flex items-center gap-2 rounded-2xl border border-border bg-card p-2 shadow-lg transition-all has-[:focus-visible]:border-ring has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring/50 sm:mx-8"
+        className="mx-4 mb-4 flex items-center gap-2 glass-strong rounded-2xl p-2 transition-all has-[:focus-visible]:border-ring has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring/50 sm:mx-8"
       >
         {/* outline-none here since the ring above (has-[:focus-visible] on
             the form) is the visible focus indicator - the plain input has

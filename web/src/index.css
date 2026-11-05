@@ -51,11 +51,34 @@
   --sidebar-accent-foreground: oklch(0.205 0 0);
   --sidebar-border: oklch(0.922 0 0);
   --sidebar-ring: oklch(0.708 0 0);
+  /* Glass surfaces (see .glass below) and the colour field behind them. */
+  --glass-bg: oklch(1 0 0 / 58%);
+  --glass-bg-strong: oklch(1 0 0 / 88%);
+  --glass-edge: oklch(0.3 0.08 300 / 12%);
+  --glass-highlight: oklch(1 0 0 / 70%);
+  --glass-shadow: oklch(0.3 0.12 300 / 14%);
+  --glow-1: oklch(0.685 0.169 237.323 / 26%);
+  --glow-2: oklch(0.558 0.288 302.321 / 22%);
+  --glow-3: oklch(0.75 0.17 345 / 16%);
 }
 
 body {
   margin: 0;
   font-variant-numeric: tabular-nums;
+}
+
+/* The colour field glass needs something to frost: soft brand-coloured glows
+   pinned to the viewport (fixed, so they stay put while content scrolls
+   over them). Unlayered on purpose - it must beat the base layer's
+   bg-background below. */
+body {
+  background-color: var(--background);
+  background-image:
+    radial-gradient(60rem 40rem at 8% -5%, var(--glow-1), transparent 70%),
+    radial-gradient(55rem 38rem at 100% 15%, var(--glow-2), transparent 70%),
+    radial-gradient(50rem 36rem at 35% 110%, var(--glow-3), transparent 70%);
+  background-attachment: fixed;
+  background-repeat: no-repeat;
 }
 
 @theme inline {
@@ -145,6 +168,14 @@ body {
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.556 0 0);
+  --glass-bg: oklch(0.24 0.01 285 / 52%);
+  --glass-bg-strong: oklch(0.2 0.012 285 / 86%);
+  --glass-edge: oklch(1 0 0 / 11%);
+  --glass-highlight: oklch(1 0 0 / 9%);
+  --glass-shadow: oklch(0 0 0 / 45%);
+  --glow-1: oklch(0.746 0.16 232.661 / 20%);
+  --glow-2: oklch(0.627 0.265 303.9 / 24%);
+  --glow-3: oklch(0.7 0.2 345 / 12%);
 }
 
 @layer base {
@@ -238,5 +269,58 @@ body {
   .mock-pop,
   .mock-caret {
     animation: none;
+  }
+}
+
+/* Glassmorphism. Translucent fill + backdrop blur + a hairline edge and a
+   top highlight. In @layer components, so a utility on the same element
+   (hover:bg-muted, shadow-lg ...) still wins.
+   .glass        - cards, bubbles, chips
+   .glass-strong - floating layers (dialogs, menus, the auth card): more opaque
+   .glass-bar    - full-bleed chrome (sidebar, header): no radius or shadow */
+@layer components {
+  .glass,
+  .glass-strong,
+  .glass-bar {
+    background-color: var(--glass-bg);
+    -webkit-backdrop-filter: blur(16px) saturate(160%);
+    backdrop-filter: blur(16px) saturate(160%);
+  }
+  .glass,
+  .glass-strong {
+    box-shadow:
+      0 0 0 1px var(--glass-edge),
+      inset 0 1px 0 var(--glass-highlight),
+      0 8px 30px -12px var(--glass-shadow);
+  }
+  .glass-strong {
+    background-color: var(--glass-bg-strong);
+    -webkit-backdrop-filter: blur(28px) saturate(170%);
+    backdrop-filter: blur(28px) saturate(170%);
+  }
+}
+
+/* No backdrop-filter, or the user asked for less transparency: stay legible
+   by making the surfaces (nearly) opaque rather than see-through text. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass,
+  .glass-bar {
+    background-color: color-mix(in oklab, var(--card) 94%, transparent);
+  }
+  .glass-strong {
+    background-color: var(--popover);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .glass,
+  .glass-bar {
+    background-color: var(--card);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .glass-strong {
+    background-color: var(--popover);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 }

@@ -117,7 +117,7 @@ export default function Dashboard() {
   }
 
   return (
-    <div className="flex h-svh bg-muted">
+    <div className="flex h-svh">
       {sidebarOpen && (
         <>
           {/* Backdrop - mobile only. At md+ the sidebar sits in normal flex
@@ -138,9 +138,9 @@ export default function Dashboard() {
         </>
       )}
 
-      <main className="flex min-w-0 flex-1 flex-col bg-background">
+      <main className="flex min-w-0 flex-1 flex-col">
         <VerifyEmailBanner />
-        <header className="flex items-center gap-3 border-b border-border px-4 py-3">
+        <header className="glass-bar flex items-center gap-3 border-b border-border px-4 py-3">
           <Button
             variant="ghost"
             size="icon"

@@ -15,7 +15,7 @@ export default function NotFound() {
   useDocumentTitle("Page not found - FlyScout")
 
   return (
-    <div className="flex min-h-svh flex-col items-center justify-center gap-6 bg-background px-4 text-center">
+    <div className="flex min-h-svh flex-col items-center justify-center gap-6 px-4 text-center">
       <ThemeToggle className="fixed top-4 right-4 z-50" />
 
       <BrandLogo />

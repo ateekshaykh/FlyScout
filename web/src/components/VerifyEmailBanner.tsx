@@ -43,7 +43,7 @@ export function VerifyEmailBanner() {
   }
 
   return (
-    <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-muted px-4 py-2 text-sm">
+    <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-2 glass-bar border-b border-border px-4 py-2 text-sm">
       <MailWarning className="h-4 w-4 shrink-0 text-muted-foreground" />
       <span className="min-w-0 flex-1 text-foreground">
         Please confirm your email address - we sent a link to <strong className="font-medium">{user.email}</strong>.
