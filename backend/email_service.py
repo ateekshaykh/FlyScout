@@ -101,6 +101,22 @@ async def send_account_deleted_email(email: str, name: str) -> None:
     await send_email(email, name, "Your FlyScout account was deleted", text, body_html)
 
 
+async def send_password_changed_email(email: str, name: str) -> None:
+    """Tells the address on file that the password changed - the only warning
+    the real owner gets if someone else did it."""
+    text = (
+        f"Hi {name},\n\nYour FlyScout password was just changed, and every other device was signed out.\n\n"
+        "If this was you, there's nothing to do. If not, reset your password right away from the sign-in page.\n\n- FlyScout"
+    )
+    body_html = (
+        f"<p>Hi {html.escape(name)},</p>"
+        "<p>Your FlyScout password was just changed, and every other device was signed out.</p>"
+        "<p>If this was you, there's nothing to do. If not, reset your password right away from the sign-in page.</p>"
+        "<p>- FlyScout</p>"
+    )
+    await send_email(email, name, "Your FlyScout password was changed", text, body_html)
+
+
 async def send_password_reset_email(email: str, name: str, token: str, valid_for: str) -> None:
     text, body_html = _render(
         name,

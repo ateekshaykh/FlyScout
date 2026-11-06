@@ -91,6 +91,100 @@ describe("EditProfileDialog", () => {
     expect(await screen.findByLabelText("Name")).toHaveValue("Ada Lovelace")
   })
 
+  describe("Change password", () => {
+    const reveal = async () => {
+      const user = userEvent.setup()
+      await user.click(await screen.findByRole("button", { name: "Change password" }))
+      return user
+    }
+    const fillBoth = async (user: ReturnType<typeof userEvent.setup>, current = "old-pw-old", next = "new-pw-new") => {
+      await user.type(screen.getByLabelText("Current password"), current)
+      await user.type(screen.getByLabelText("New password"), next)
+    }
+    const save = () => screen.getByRole("button", { name: "Update password" })
+
+    it("stays collapsed until asked, and won't save without both fields (8+ characters for the new one)", async () => {
+      const changePassword = vi.fn()
+      mount({ auth: authValue({ changePassword }) })
+      await screen.findByRole("button", { name: "Change password" })
+      expect(screen.queryByLabelText("Current password")).not.toBeInTheDocument()
+      const user = await reveal()
+      expect(save()).toBeDisabled()
+      await fillBoth(user, "old-pw-old", "short")
+      expect(save()).toBeDisabled()
+      expect(changePassword).not.toHaveBeenCalled()
+    })
+
+    it("changes the password, collapses, and says the other devices were signed out", async () => {
+      const changePassword = vi.fn().mockResolvedValue(undefined)
+      mount({ auth: authValue({ changePassword }) })
+      const user = await reveal()
+      await fillBoth(user)
+      await user.click(save())
+      expect(changePassword).toHaveBeenCalledWith("old-pw-old", "new-pw-new")
+      expect(await screen.findByText("Password changed - your other devices were signed out")).toBeInTheDocument()
+      expect(screen.queryByLabelText("Current password")).not.toBeInTheDocument()
+    })
+
+    it("Enter in the new-password box saves, and does not also submit the profile form", async () => {
+      const changePassword = vi.fn().mockResolvedValue(undefined)
+      const updateName = vi.fn()
+      mount({ auth: authValue({ changePassword, updateName }) })
+      const user = await reveal()
+      await user.type(screen.getByLabelText("Current password"), "old-pw-old")
+      await user.type(screen.getByLabelText("New password"), "new-pw-new{Enter}")
+      expect(changePassword).toHaveBeenCalledWith("old-pw-old", "new-pw-new")
+      expect(updateName).not.toHaveBeenCalled()
+    })
+
+    it("Enter before the fields are valid does nothing", async () => {
+      const changePassword = vi.fn()
+      mount({ auth: authValue({ changePassword }) })
+      const user = await reveal()
+      await user.type(screen.getByLabelText("New password"), "{Enter}")
+      expect(changePassword).not.toHaveBeenCalled()
+    })
+
+    it("says so while saving", async () => {
+      const pending = deferred()
+      mount({ auth: authValue({ changePassword: vi.fn().mockReturnValue(pending.promise) }) })
+      const user = await reveal()
+      await fillBoth(user)
+      await user.click(save())
+      expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled()
+      await act(async () => pending.resolve())
+    })
+
+    it("shows the server's reason for a wrong current password and keeps what was typed", async () => {
+      const changePassword = vi.fn().mockRejectedValue(
+        new AxiosError("x", "403", undefined, null, { data: { detail: "Incorrect current password." }, status: 403, statusText: "", headers: {}, config: {} as InternalAxiosRequestConfig }),
+      )
+      mount({ auth: authValue({ changePassword }) })
+      const user = await reveal()
+      await fillBoth(user)
+      await user.click(save())
+      expect(await screen.findByRole("alert")).toHaveTextContent("Incorrect current password.")
+      expect(screen.getByLabelText("New password")).toHaveValue("new-pw-new")
+    })
+
+    it("falls back to a generic message when the failure has no reason", async () => {
+      mount({ auth: authValue({ changePassword: vi.fn().mockRejectedValue(new Error("offline")) }) })
+      const user = await reveal()
+      await fillBoth(user)
+      await user.click(save())
+      expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't change your password - please try again.")
+    })
+
+    it("Never mind backs out and forgets what was typed", async () => {
+      mount()
+      const user = await reveal()
+      await fillBoth(user)
+      await user.click(screen.getByRole("button", { name: "Never mind" }))
+      await user.click(await screen.findByRole("button", { name: "Change password" }))
+      expect(screen.getByLabelText("Current password")).toHaveValue("")
+    })
+  })
+
   describe("Delete account", () => {
     const reveal = async () => {
       const user = userEvent.setup()

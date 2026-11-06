@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react"
 import type { ReactNode } from "react"
 
-import { api, deleteAccountWithPassword, getMe, loginUser, logoutAllDevices, logoutThisDevice, registerUser, updateProfileName } from "./api"
+import { api, changePasswordRequest, deleteAccountWithPassword, getMe, loginUser, logoutAllDevices, logoutThisDevice, registerUser, updateProfileName } from "./api"
 import { AuthContext, type AuthContextValue, type StoredAuth } from "./auth-context"
 
 const STORAGE_KEY = "flyscout.auth"
@@ -86,6 +86,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // signed out locally right now.
         if (auth?.token) void logoutThisDevice(auth.token).catch(() => {})
         persist(null)
+      },
+      async changePassword(currentPassword, newPassword) {
+        const res = await changePasswordRequest(currentPassword, newPassword)
+        persist({ token: res.access_token, user: res.user })
       },
       async deleteAccount(password) {
         await deleteAccountWithPassword(password)

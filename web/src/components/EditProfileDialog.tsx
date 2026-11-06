@@ -17,6 +17,96 @@ import { apiErrorMessage } from "@/lib/api"
 import { useAuth } from "@/lib/auth-context"
 import { useToast } from "@/lib/toast-context"
 
+// Other sessions end when this succeeds (the server moves the token version on),
+// but this device is handed a fresh token, so the user stays signed in here.
+function ChangePasswordSection() {
+  const { changePassword } = useAuth()
+  const toast = useToast()
+  const [open, setOpen] = useState(false)
+  const [current, setCurrent] = useState("")
+  const [next, setNext] = useState("")
+  const [error, setError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+
+  function close() {
+    setOpen(false)
+    setCurrent("")
+    setNext("")
+    setError(null)
+  }
+
+  async function handleSave() {
+    if (!current || next.length < 8) return
+    setError(null)
+    setSaving(true)
+    try {
+      await changePassword(current, next)
+      close()
+      toast("Password changed - your other devices were signed out")
+    } catch (err) {
+      setError(apiErrorMessage(err, "Couldn't change your password - please try again."))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (!open) {
+    return (
+      <div className="border-t pt-4 pb-4">
+        <p className="mb-2 text-sm text-muted-foreground">Change the password you sign in with.</p>
+        <Button type="button" variant="outline" size="sm" onClick={() => setOpen(true)}>
+          Change password
+        </Button>
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-2 border-t pt-4 pb-4">
+      <Label htmlFor="current-password" className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+        Current password
+      </Label>
+      <PasswordInput
+        id="current-password"
+        autoFocus
+        autoComplete="current-password"
+        value={current}
+        onChange={(e) => setCurrent(e.target.value)}
+      />
+      <Label htmlFor="new-password" className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+        New password
+      </Label>
+      <PasswordInput
+        id="new-password"
+        autoComplete="new-password"
+        placeholder="At least 8 characters"
+        value={next}
+        onChange={(e) => setNext(e.target.value)}
+        // Enter must not submit the Edit profile form this sits inside.
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault()
+            void handleSave()
+          }
+        }}
+      />
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      <div className="flex gap-2">
+        <Button type="button" size="sm" disabled={saving || !current || next.length < 8} onClick={handleSave}>
+          {saving ? "Saving…" : "Update password"}
+        </Button>
+        <Button type="button" variant="outline" size="sm" disabled={saving} onClick={close}>
+          Never mind
+        </Button>
+      </div>
+    </div>
+  )
+}
+
 // Permanent, so it's two steps (reveal, then confirm with the password) and the
 // password is asked for again even though the user is signed in.
 function DeleteAccountSection() {
@@ -169,6 +259,7 @@ function EditProfileForm({ onOpenChange }: { onOpenChange: (open: boolean) => vo
         </Button>
       </div>
 
+      <ChangePasswordSection />
       <DeleteAccountSection />
 
       <DialogFooter>

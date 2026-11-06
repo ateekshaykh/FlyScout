@@ -144,6 +144,19 @@ async def test_delete_user_is_idempotent_and_takes_their_pending_links_with_it(d
     assert await db.pool.fetchval("SELECT count(*) FROM email_tokens") == 0
 
 
+async def test_change_password_swaps_the_hash_and_moves_the_token_version(db):
+    user = await make_user(db)
+    updated = await db.users.change_password(user.id, "a-brand-new-passphrase")
+    assert updated.token_version == user.token_version + 1
+    assert await db.users.verify_credentials("ada@example.com", PW) is None
+    assert (await db.users.verify_credentials("ada@example.com", "a-brand-new-passphrase")).id == user.id
+
+
+async def test_change_password_for_a_missing_user_is_an_error(db):
+    with pytest.raises(LookupError):
+        await db.users.change_password(str(uuid.uuid4()), "a-brand-new-passphrase")
+
+
 async def test_update_name(db):
     user = await make_user(db)
     updated = await db.users.update_name(user.id, "  Ada B.  ")

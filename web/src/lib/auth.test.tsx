@@ -159,6 +159,25 @@ describe("AuthProvider", () => {
     expect(calls).toEqual([])
   })
 
+  it("changePassword swaps in the fresh token the server returns, so this device stays signed in", async () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ token: "tok-1", user: USER }))
+    respond = () => ({ status: 200, data: { access_token: "tok-9", token_type: "bearer", user: USER } })
+    mount()
+    await act(() => ctx().changePassword("old-pw-old", "new-pw-new"))
+    expect(screen.getByTestId("who")).toHaveTextContent("Ada")
+    expect(api.defaults.headers.common.Authorization).toBe("Bearer tok-9")
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!).token).toBe("tok-9")
+  })
+
+  it("a refused changePassword (wrong current password) keeps the session untouched", async () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ token: "tok-1", user: USER }))
+    respond = () => ({ status: 403, data: { detail: "Incorrect current password." } })
+    mount()
+    await expect(ctx().changePassword("wrong", "new-pw-new")).rejects.toBeTruthy()
+    expect(api.defaults.headers.common.Authorization).toBe("Bearer tok-1")
+    expect(screen.getByTestId("who")).toHaveTextContent("Ada")
+  })
+
   it("deleteAccount sends the password, then signs out and forgets the session", async () => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ token: "tok-1", user: USER }))
     mount()

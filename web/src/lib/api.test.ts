@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import {
   API_BASE_URL,
   api,
+  changePasswordRequest,
   deleteAccountWithPassword,
   deleteChat,
   getChatMessages,
@@ -84,6 +85,14 @@ describe("the API client", () => {
     expect(seen).toEqual([
       { method: "post", url: "/api/auth/forgot-password", data: { email: "a@example.com" } },
       { method: "post", url: "/api/auth/reset-password", data: { token: "tok", password: "new-passphrase" } },
+    ])
+  })
+
+  it("changes the password with the current one and returns the fresh session", async () => {
+    reply = { access_token: "t2", token_type: "bearer", user: { id: "u", name: "Ada", email: "a@example.com" } }
+    expect((await changePasswordRequest("old-pw-old", "new-pw-new")).access_token).toBe("t2")
+    expect(seen).toEqual([
+      { method: "post", url: "/api/auth/change-password", data: { current_password: "old-pw-old", new_password: "new-pw-new" } },
     ])
   })
 

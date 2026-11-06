@@ -94,3 +94,10 @@ async def test_the_goodbye_email_says_what_was_deleted(brevo):
     body = json.loads(brevo.calls[0].content)
     assert body["subject"] == "Your FlyScout account was deleted"
     assert "has been deleted" in body["textContent"] and "If this wasn't you" in body["htmlContent"]
+
+
+async def test_the_password_changed_email_warns_the_owner(brevo):
+    await email_service.send_password_changed_email("ada@example.com", "Ada")
+    body = json.loads(brevo.calls[0].content)
+    assert body["subject"] == "Your FlyScout password was changed"
+    assert "every other device was signed out" in body["textContent"] and "reset your password" in body["htmlContent"]

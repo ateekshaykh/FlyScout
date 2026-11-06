@@ -36,6 +36,11 @@ async def api(db, monkeypatch):
     async def capture_reset(email, name, token, valid_for):
         sent.append(("reset", email, token))
 
+    async def capture_changed(email, name):
+        sent.append(("pw-changed", email, name))
+
+    monkeypatch.setattr(email_service, "send_password_changed_email", capture_changed)
+
     async def capture_deleted(email, name):
         sent.append(("deleted", email, name))
 
@@ -520,3 +525,59 @@ async def test_a_goodbye_email_goes_to_the_address_on_file(api):
     _, headers = await register(api)
     await delete_account(api, headers)
     assert ("deleted", "ada@example.com", "Ada") in api.sent
+
+
+# --- changing the password while signed in ----------------------------------------
+
+
+async def change_password(api, headers, current=PW, new=NEW_PW):
+    return await api.post("/api/auth/change-password", headers=headers, json={"current_password": current, "new_password": new})
+
+
+async def test_changing_the_password_keeps_this_device_and_signs_out_the_others(api):
+    _, phone = await register(api)
+    laptop = await second_sign_in(api)
+    r = await change_password(api, phone)
+    assert r.status_code == 200
+    fresh = {"Authorization": f"Bearer {r.json()['access_token']}"}
+    assert (await api.get("/api/auth/me", headers=fresh)).status_code == 200  # this device carries on
+    assert (await api.get("/api/auth/me", headers=phone)).status_code == 401  # the old token and...
+    assert (await api.get("/api/auth/me", headers=laptop)).status_code == 401  # ...every other device are out
+
+
+async def test_the_new_password_works_and_the_old_one_does_not(api):
+    _, headers = await register(api)
+    await change_password(api, headers)
+    old = await api.post("/api/auth/login", json={"email": "ada@example.com", "password": PW})
+    new = await api.post("/api/auth/login", json={"email": "ada@example.com", "password": NEW_PW})
+    assert (old.status_code, new.status_code) == (401, 200)
+
+
+async def test_a_wrong_current_password_changes_nothing_and_is_not_a_401(api):
+    _, headers = await register(api)
+    r = await change_password(api, headers, current="not-my-password")
+    assert r.status_code == 403 and r.json()["detail"] == "Incorrect current password."
+    assert (await api.get("/api/auth/me", headers=headers)).status_code == 200
+    assert (await api.post("/api/auth/login", json={"email": "ada@example.com", "password": PW})).status_code == 200
+
+
+async def test_change_password_validates_and_needs_a_sign_in(api):
+    assert (await api.post("/api/auth/change-password", json={"current_password": PW, "new_password": NEW_PW})).status_code == 401
+    _, headers = await register(api)
+    assert (await change_password(api, headers, new="short")).status_code == 422
+    assert (await change_password(api, headers, current="")).status_code == 422
+
+
+async def test_wrong_current_passwords_lock_that_user_out_of_changing_it(api):
+    _, ada = await register(api)
+    codes = [(await change_password(api, ada, current="wrong")).status_code for _ in range(6)]
+    assert codes == [403] * 5 + [429]
+    assert (await change_password(api, ada)).status_code == 429  # the right one waits out the lock too
+
+
+async def test_a_good_change_clears_earlier_failures_and_warns_the_address_on_file(api):
+    _, ada = await register(api)
+    for _ in range(4):
+        await change_password(api, ada, current="wrong")
+    assert (await change_password(api, ada)).status_code == 200
+    assert ("pw-changed", "ada@example.com", "Ada") in api.sent

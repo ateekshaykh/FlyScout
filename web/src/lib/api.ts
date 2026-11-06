@@ -54,6 +54,15 @@ export async function resetPassword(token: string, password: string): Promise<vo
   await api.post("/api/auth/reset-password", { token, password })
 }
 
+/** Changes the password. Every other session ends; the reply carries this device's fresh token. */
+export async function changePasswordRequest(currentPassword: string, newPassword: string): Promise<AuthResponse> {
+  const { data } = await api.post<AuthResponse>("/api/auth/change-password", {
+    current_password: currentPassword,
+    new_password: newPassword,
+  })
+  return data
+}
+
 /** Permanently deletes the signed-in account. Fails with 403 on a wrong password. */
 export async function deleteAccountWithPassword(password: string): Promise<void> {
   await api.post("/api/auth/delete-account", { password })

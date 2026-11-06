@@ -48,6 +48,11 @@ class ResetPasswordRequest(BaseModel):
     password: str = Field(min_length=8, max_length=200)
 
 
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=200)
+    new_password: str = Field(min_length=8, max_length=200)
+
+
 class DeleteAccountRequest(BaseModel):
     password: str = Field(min_length=1, max_length=200)
 
@@ -236,3 +241,22 @@ async def delete_account(
     await user_store.delete_user(current_user.id)
     await rate_limit.delete_account_failures.reset(current_user.id)
     background.add_task(email_service.send_account_deleted_email, current_user.email, current_user.name)
+
+
+@router.post("/change-password", response_model=TokenResponse)
+async def change_password(
+    body: ChangePasswordRequest, background: BackgroundTasks, current_user: User = Depends(get_current_user)
+) -> TokenResponse:
+    """Changes the signed-in user's password, re-asking for the current one.
+    Every other session ends; this device gets a fresh token in the reply. A
+    wrong current password is a 403, not a 401 (see delete_account), and is
+    rate-limited so a stolen session can't brute-force the password here."""
+    if (wait := await rate_limit.change_password_failures.blocked(current_user.id)) is not None:
+        raise rate_limit.too_many_requests(wait, "Too many incorrect passwords.")
+    if not await user_store.password_matches(current_user.id, body.current_password):
+        await rate_limit.change_password_failures.record(current_user.id)
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Incorrect current password.")
+    await rate_limit.change_password_failures.reset(current_user.id)
+    updated = await user_store.change_password(current_user.id, body.new_password)
+    background.add_task(email_service.send_password_changed_email, updated.email, updated.name)
+    return _token_response(updated)

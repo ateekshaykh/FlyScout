@@ -205,6 +205,20 @@ class UserStore:
         assert self._pool is not None, "call connect() before delete_user()"
         await self._pool.execute("DELETE FROM users WHERE id = $1", user_id)
 
+    async def change_password(self, user_id: str, new_password: str) -> User:
+        """Sets a new password and ends every existing session (the token
+        version moves on) - the caller hands the user a fresh token."""
+        assert self._pool is not None, "call connect() before change_password()"
+        password_hash = bcrypt.hashpw(new_password.encode("utf-8"), bcrypt.gensalt()).decode("ascii")
+        row = await self._pool.fetchrow(
+            f"UPDATE users SET password_hash = $2, token_version = token_version + 1 WHERE id = $1 RETURNING {_USER_COLUMNS}",
+            user_id,
+            password_hash,
+        )
+        if row is None:
+            raise LookupError(f"no user with id {user_id}")
+        return _row_to_user(row)
+
     async def get_by_email(self, email: str) -> User | None:
         assert self._pool is not None, "call connect() before get_by_email()"
         row = await self._pool.fetchrow(

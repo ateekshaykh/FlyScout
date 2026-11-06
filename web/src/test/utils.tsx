@@ -19,6 +19,7 @@ export function authValue(overrides: Partial<AuthContextValue> = {}): AuthContex
     updateName: vi.fn(),
     refreshUser: vi.fn(),
     deleteAccount: vi.fn(),
+    changePassword: vi.fn(),
     logout: vi.fn(),
     logoutAll: vi.fn(),
     ...overrides,
