@@ -11,7 +11,7 @@ import pytest
 
 from chats import derive_title
 from preferences import Preferences
-from users import EMAIL_VERIFICATION, PASSWORD_RESET, EmailAlreadyRegistered
+from users import CHANGE_EMAIL, EMAIL_VERIFICATION, PASSWORD_RESET, EmailAlreadyRegistered
 
 PW = "correct-horse-battery"
 
@@ -155,6 +155,38 @@ async def test_change_password_swaps_the_hash_and_moves_the_token_version(db):
 async def test_change_password_for_a_missing_user_is_an_error(db):
     with pytest.raises(LookupError):
         await db.users.change_password(str(uuid.uuid4()), "a-brand-new-passphrase")
+
+
+async def test_email_in_use_ignores_case(db):
+    await make_user(db)
+    assert await db.users.email_in_use("  ADA@example.com ") is True
+    assert await db.users.email_in_use("nobody@example.com") is False
+
+
+async def test_confirming_an_email_change_swaps_and_verifies_it_and_returns_the_old_address(db):
+    user = await make_user(db)
+    token = await db.users.create_email_token(user.id, CHANGE_EMAIL, HOUR, payload="grace@example.com")
+    updated, previous = await db.users.confirm_email_change(token)
+    assert (updated.email, updated.email_verified, previous) == ("grace@example.com", True, "ada@example.com")
+    assert await db.users.confirm_email_change(token) is None  # spent
+
+
+async def test_a_bad_email_change_token_changes_nothing(db):
+    user = await make_user(db)
+    expired = await db.users.create_email_token(user.id, CHANGE_EMAIL, -HOUR, payload="grace@example.com")
+    other_purpose = await db.users.create_email_token(user.id, EMAIL_VERIFICATION, HOUR, payload="grace@example.com")
+    for token in (expired, other_purpose, "never-issued"):
+        assert await db.users.confirm_email_change(token) is None
+    assert (await db.users.get_by_id(user.id)).email == "ada@example.com"
+
+
+async def test_an_email_change_into_a_taken_address_raises_and_leaves_the_account_alone(db):
+    user = await make_user(db)
+    await make_user(db, "grace@example.com", "Grace")
+    token = await db.users.create_email_token(user.id, CHANGE_EMAIL, HOUR, payload="Grace@example.com".lower())
+    with pytest.raises(EmailAlreadyRegistered):
+        await db.users.confirm_email_change(token)
+    assert (await db.users.get_by_id(user.id)).email == "ada@example.com"
 
 
 async def test_update_name(db):

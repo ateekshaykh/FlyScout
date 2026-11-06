@@ -13,9 +13,109 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { PasswordInput } from "@/components/ui/password-input"
-import { apiErrorMessage } from "@/lib/api"
+import { apiErrorMessage, requestEmailChange } from "@/lib/api"
 import { useAuth } from "@/lib/auth-context"
 import { useToast } from "@/lib/toast-context"
+
+// The address only changes once its owner opens the link we send THERE, so
+// all this form can do is ask - and then say where to look.
+function ChangeEmailSection() {
+  const { user } = useAuth()
+  const [open, setOpen] = useState(false)
+  const [newEmail, setNewEmail] = useState("")
+  const [password, setPassword] = useState("")
+  const [error, setError] = useState<string | null>(null)
+  const [sending, setSending] = useState(false)
+  const [sentTo, setSentTo] = useState<string | null>(null)
+
+  function close() {
+    setOpen(false)
+    setNewEmail("")
+    setPassword("")
+    setError(null)
+    setSentTo(null)
+  }
+
+  async function handleSend() {
+    if (!newEmail.trim() || !password) return
+    setError(null)
+    setSending(true)
+    try {
+      await requestEmailChange(newEmail.trim(), password)
+      setSentTo(newEmail.trim())
+    } catch (err) {
+      setError(apiErrorMessage(err, "Couldn't start the change - please try again."))
+    } finally {
+      setSending(false)
+    }
+  }
+
+  if (!open) {
+    return (
+      <div className="border-t pt-4 pb-4">
+        <p className="mb-2 text-sm text-muted-foreground">
+          Your email is <strong className="font-medium text-foreground">{user?.email}</strong>. Use a different address to
+          sign in and get messages from us.
+        </p>
+        <Button type="button" variant="outline" size="sm" onClick={() => setOpen(true)}>
+          Change email
+        </Button>
+      </div>
+    )
+  }
+
+  if (sentTo) {
+    return (
+      <div role="status" className="space-y-2 border-t pt-4 pb-4">
+        <p className="text-sm text-muted-foreground">
+          If that address is free, we've sent a link to <strong className="font-medium text-foreground">{sentTo}</strong>.
+          Your email changes once you open it; until then you keep signing in with the current one.
+        </p>
+        <Button type="button" variant="outline" size="sm" onClick={close}>
+          Done
+        </Button>
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-2 border-t pt-4 pb-4">
+      <Label htmlFor="new-email" className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+        New email
+      </Label>
+      <Input id="new-email" type="email" autoFocus autoComplete="email" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} />
+      <Label htmlFor="email-password" className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+        Your password
+      </Label>
+      <PasswordInput
+        id="email-password"
+        autoComplete="current-password"
+        value={password}
+        onChange={(e) => setPassword(e.target.value)}
+        // Enter must not submit the Edit profile form this sits inside.
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault()
+            void handleSend()
+          }
+        }}
+      />
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      <div className="flex gap-2">
+        <Button type="button" size="sm" disabled={sending || !newEmail.trim() || !password} onClick={handleSend}>
+          {sending ? "Sending…" : "Send confirmation link"}
+        </Button>
+        <Button type="button" variant="outline" size="sm" disabled={sending} onClick={close}>
+          Never mind
+        </Button>
+      </div>
+    </div>
+  )
+}
 
 // Other sessions end when this succeeds (the server moves the token version on),
 // but this device is handed a fresh token, so the user stays signed in here.
@@ -259,6 +359,7 @@ function EditProfileForm({ onOpenChange }: { onOpenChange: (open: boolean) => vo
         </Button>
       </div>
 
+      <ChangeEmailSection />
       <ChangePasswordSection />
       <DeleteAccountSection />
 

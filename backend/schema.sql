@@ -39,6 +39,10 @@ CREATE TABLE IF NOT EXISTS email_tokens (
     expires_at  TIMESTAMPTZ NOT NULL
 );
 
+-- What the link is for, when it needs more than "this user": the new address
+-- of a pending email change.
+ALTER TABLE email_tokens ADD COLUMN IF NOT EXISTS payload TEXT;
+
 CREATE INDEX IF NOT EXISTS idx_email_tokens_user_purpose ON email_tokens (user_id, purpose);
 
 -- Individually revoked sign-ins (a plain "Sign out"): the token's `jti` claim,

@@ -101,6 +101,34 @@ async def send_account_deleted_email(email: str, name: str) -> None:
     await send_email(email, name, "Your FlyScout account was deleted", text, body_html)
 
 
+async def send_email_change_email(new_email: str, name: str, token: str, valid_for: str) -> None:
+    """Goes to the NEW address: only someone who can read it can complete the change."""
+    text, body_html = _render(
+        name,
+        "Confirm this address to use it for your FlyScout account. Until you do, your account keeps its current email.",
+        "Confirm new email",
+        _link("/confirm-email-change", token),
+        f"This link works once and expires in {valid_for}. If you didn't ask for this, ignore this email.",
+    )
+    await send_email(new_email, name, "Confirm your new FlyScout email", text, body_html)
+
+
+async def send_email_changed_notice(old_email: str, name: str, new_email: str) -> None:
+    """Goes to the OLD address, so a change by someone else isn't silent."""
+    text = (
+        f"Hi {name},\n\nThe email address on your FlyScout account was changed to {new_email}.\n\n"
+        "If this was you, there's nothing to do. If not, someone else has your password. Contact us right away "
+        "and change that password anywhere else you use it.\n\n- FlyScout"
+    )
+    body_html = (
+        f"<p>Hi {html.escape(name)},</p>"
+        f"<p>The email address on your FlyScout account was changed to {html.escape(new_email)}.</p>"
+        "<p>If this was you, there's nothing to do. If not, someone else has your password. Contact us right away "
+        "and change that password anywhere else you use it.</p><p>- FlyScout</p>"
+    )
+    await send_email(old_email, name, "Your FlyScout email address was changed", text, body_html)
+
+
 async def send_password_changed_email(email: str, name: str) -> None:
     """Tells the address on file that the password changed - the only warning
     the real owner gets if someone else did it."""

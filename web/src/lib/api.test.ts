@@ -5,6 +5,7 @@ import {
   API_BASE_URL,
   api,
   changePasswordRequest,
+  confirmEmailChange,
   deleteAccountWithPassword,
   deleteChat,
   getChatMessages,
@@ -16,6 +17,7 @@ import {
   logoutAllDevices,
   logoutThisDevice,
   registerUser,
+  requestEmailChange,
   requestPasswordReset,
   resetPassword,
   resendVerificationEmail,
@@ -85,6 +87,16 @@ describe("the API client", () => {
     expect(seen).toEqual([
       { method: "post", url: "/api/auth/forgot-password", data: { email: "a@example.com" } },
       { method: "post", url: "/api/auth/reset-password", data: { token: "tok", password: "new-passphrase" } },
+    ])
+  })
+
+  it("asks for an email change with the password, and redeems the link sent to the new address", async () => {
+    reply = { id: "u", name: "Ada", email: "g@example.com", email_verified: true }
+    await requestEmailChange("g@example.com", "pw-pw-pw-pw")
+    expect(await confirmEmailChange("tok")).toEqual(reply)
+    expect(seen).toEqual([
+      { method: "post", url: "/api/auth/change-email", data: { new_email: "g@example.com", password: "pw-pw-pw-pw" } },
+      { method: "post", url: "/api/auth/confirm-email-change", data: { token: "tok" } },
     ])
   })
 

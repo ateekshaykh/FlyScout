@@ -36,6 +36,15 @@ async def api(db, monkeypatch):
     async def capture_reset(email, name, token, valid_for):
         sent.append(("reset", email, token))
 
+    async def capture_change_link(email, name, token, valid_for):
+        sent.append(("email-change", email, token))
+
+    async def capture_change_notice(old, name, new):
+        sent.append(("email-changed", old, new))
+
+    monkeypatch.setattr(email_service, "send_email_change_email", capture_change_link)
+    monkeypatch.setattr(email_service, "send_email_changed_notice", capture_change_notice)
+
     async def capture_changed(email, name):
         sent.append(("pw-changed", email, name))
 
@@ -581,3 +590,107 @@ async def test_a_good_change_clears_earlier_failures_and_warns_the_address_on_fi
         await change_password(api, ada, current="wrong")
     assert (await change_password(api, ada)).status_code == 200
     assert ("pw-changed", "ada@example.com", "Ada") in api.sent
+
+
+# --- changing the email address -----------------------------------------------------
+
+
+async def change_email(api, headers, new="grace@example.com", password=PW):
+    return await api.post("/api/auth/change-email", headers=headers, json={"new_email": new, "password": password})
+
+
+def change_links(api):
+    return [(to, token) for kind, to, token in api.sent if kind == "email-change"]
+
+
+async def test_the_link_goes_to_the_new_address_and_the_account_keeps_the_old_one_until_it_is_used(api):
+    _, headers = await register(api)
+    assert (await change_email(api, headers)).status_code == 204
+    assert [to for to, _ in change_links(api)] == ["grace@example.com"]
+    assert (await api.get("/api/auth/me", headers=headers)).json()["email"] == "ada@example.com"  # unchanged so far
+    assert (await api.post("/api/auth/login", json={"email": "ada@example.com", "password": PW})).status_code == 200
+
+
+async def test_opening_the_link_swaps_the_email_verifies_it_and_tells_the_old_address(api):
+    _, headers = await register(api)
+    await change_email(api, headers, new="Grace@Example.com")
+    token = change_links(api)[0][1]
+    r = await api.post("/api/auth/confirm-email-change", json={"token": token})  # no sign-in needed
+    assert r.status_code == 200 and r.json()["email"] == "grace@example.com" and r.json()["email_verified"] is True
+    me = (await api.get("/api/auth/me", headers=headers)).json()  # the old session carries on
+    assert me["email"] == "grace@example.com" and me["email_verified"] is True
+    assert ("email-changed", "ada@example.com", "grace@example.com") in api.sent
+    assert (await api.post("/api/auth/login", json={"email": "grace@example.com", "password": PW})).status_code == 200
+    assert (await api.post("/api/auth/login", json={"email": "ada@example.com", "password": PW})).status_code == 401
+
+
+async def test_the_change_link_works_once_and_junk_or_expired_links_do_not(api):
+    _, headers = await register(api)
+    await change_email(api, headers)
+    token = change_links(api)[0][1]
+    assert (await api.post("/api/auth/confirm-email-change", json={"token": "nonsense"})).status_code == 400
+    assert (await api.post("/api/auth/confirm-email-change", json={"token": api.sent[0][2]})).status_code == 400  # a verification link isn't one
+    await api.db.pool.execute("UPDATE email_tokens SET expires_at = now() - interval '1 minute' WHERE purpose = 'change_email'")
+    assert (await api.post("/api/auth/confirm-email-change", json={"token": token})).status_code == 400
+
+
+async def test_a_second_request_replaces_the_first_link(api):
+    _, headers = await register(api)
+    await change_email(api, headers, new="grace@example.com")
+    await change_email(api, headers, new="hopper@example.com")
+    (_, first), (_, second) = change_links(api)
+    assert (await api.post("/api/auth/confirm-email-change", json={"token": first})).status_code == 400
+    assert (await api.post("/api/auth/confirm-email-change", json={"token": second})).json()["email"] == "hopper@example.com"
+
+
+async def test_a_wrong_password_sends_nothing_and_is_not_a_401(api):
+    _, headers = await register(api)
+    r = await change_email(api, headers, password="not-my-password")
+    assert r.status_code == 403 and r.json()["detail"] == "Incorrect password."
+    assert change_links(api) == [] and (await api.get("/api/auth/me", headers=headers)).status_code == 200
+
+
+async def test_an_address_that_already_has_an_account_looks_the_same_and_sends_nothing(api):
+    await register(api, "grace@example.com", "Grace")
+    _, headers = await register(api)
+    r = await change_email(api, headers, new="GRACE@example.com")
+    assert r.status_code == 204 and r.content == b"" and change_links(api) == []
+
+
+async def test_changing_to_your_own_address_is_refused_and_input_is_validated(api):
+    _, headers = await register(api)
+    assert (await change_email(api, headers, new="ADA@example.com")).status_code == 400
+    assert (await change_email(api, headers, new="not-an-email")).status_code == 422
+    assert (await api.post("/api/auth/change-email", json={"new_email": "g@example.com", "password": PW})).status_code == 401
+
+
+async def test_if_the_address_is_taken_before_the_link_is_used_the_change_fails_cleanly(api):
+    _, headers = await register(api)
+    await change_email(api, headers)
+    token = change_links(api)[0][1]
+    await register(api, "grace@example.com", "Grace")  # grabs it in the meantime
+    r = await api.post("/api/auth/confirm-email-change", json={"token": token})
+    assert r.status_code == 409 and "another account" in r.json()["detail"]
+    assert (await api.get("/api/auth/me", headers=headers)).json()["email"] == "ada@example.com"
+
+
+async def test_changing_the_email_drops_a_pending_verification_link_for_the_old_address(api):
+    _, headers = await register(api)  # leaves a verification link for ada@
+    old_verification = api.sent[0][2]
+    await change_email(api, headers)
+    await api.post("/api/auth/confirm-email-change", json={"token": change_links(api)[0][1]})
+    assert (await api.post("/api/auth/verify-email", json={"token": old_verification})).status_code == 400
+
+
+async def test_wrong_passwords_lock_email_changes_for_that_user_and_requests_are_capped(api):
+    _, ada = await register(api)
+    codes = [(await change_email(api, ada, password="wrong")).status_code for _ in range(6)]
+    assert codes[:5] == [403] * 5 and codes[5] == 429
+    _, grace = await register(api, "grace@example.com", "Grace")
+    codes = [(await change_email(api, grace, new=f"g{i}@example.com")).status_code for i in range(6)]
+    assert codes == [204] * 5 + [429]
+
+
+async def test_confirming_is_rate_limited_per_ip(api):
+    codes = [(await api.post("/api/auth/confirm-email-change", json={"token": "x"})).status_code for _ in range(21)]
+    assert codes[:20] == [400] * 20 and codes[20] == 429

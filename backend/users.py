@@ -21,6 +21,7 @@ import bcrypt
 # What an emailed token is good for (email_tokens.purpose).
 EMAIL_VERIFICATION = "verify_email"
 PASSWORD_RESET = "reset_password"
+CHANGE_EMAIL = "change_email"
 
 
 class EmailAlreadyRegistered(Exception):
@@ -228,7 +229,9 @@ class UserStore:
 
     # --- emailed one-time links (email verification, password reset) ------------------------------
 
-    async def create_email_token(self, user_id: str, purpose: str, ttl: datetime.timedelta) -> str:
+    async def create_email_token(
+        self, user_id: str, purpose: str, ttl: datetime.timedelta, payload: str | None = None
+    ) -> str:
         """Mints a single-use token for `purpose` and returns it - the only time
         the raw value exists; the table keeps its hash. A user has at most one
         live token per purpose: asking again invalidates the previous link."""
@@ -239,11 +242,12 @@ class UserStore:
                 await conn.execute("DELETE FROM email_tokens WHERE expires_at < now()")
                 await conn.execute("DELETE FROM email_tokens WHERE user_id = $1 AND purpose = $2", user_id, purpose)
                 await conn.execute(
-                    "INSERT INTO email_tokens (token_hash, user_id, purpose, expires_at) VALUES ($1, $2, $3, $4)",
+                    "INSERT INTO email_tokens (token_hash, user_id, purpose, expires_at, payload) VALUES ($1, $2, $3, $4, $5)",
                     _hash_token(token),
                     user_id,
                     purpose,
                     datetime.datetime.now(datetime.timezone.utc) + ttl,
+                    payload,
                 )
         return token
 
@@ -265,6 +269,42 @@ class UserStore:
                     user_id,
                 )
         return _row_to_user(row)
+
+    async def email_in_use(self, email: str) -> bool:
+        assert self._pool is not None, "call connect() before email_in_use()"
+        return await self._pool.fetchval("SELECT EXISTS (SELECT 1 FROM users WHERE lower(email) = $1)", _normalize_email(email))
+
+    async def confirm_email_change(self, token: str) -> tuple[User, str] | None:
+        """Spends an email-change token: the account's address becomes the one
+        the link was sent to, and counts as verified (the link just proved it).
+        Returns (updated user, previous address), or None if the token is
+        unknown, used, expired or for another purpose. Raises
+        EmailAlreadyRegistered if someone else took the address meanwhile - the
+        token is then left unspent, but the link is dead anyway."""
+        assert self._pool is not None, "call connect() before confirm_email_change()"
+        async with self._pool.acquire() as conn:
+            async with conn.transaction():
+                claim = await conn.fetchrow(
+                    "DELETE FROM email_tokens WHERE token_hash = $1 AND purpose = $2 AND expires_at > now() RETURNING user_id, payload",
+                    _hash_token(token),
+                    CHANGE_EMAIL,
+                )
+                if claim is None:
+                    return None
+                previous = await conn.fetchval("SELECT email FROM users WHERE id = $1", claim["user_id"])
+                try:
+                    row = await conn.fetchrow(
+                        f"UPDATE users SET email = $2, email_verified_at = now() WHERE id = $1 RETURNING {_USER_COLUMNS}",
+                        claim["user_id"],
+                        claim["payload"],
+                    )
+                except asyncpg.UniqueViolationError:
+                    raise EmailAlreadyRegistered(claim["payload"]) from None
+                # A verification link for the OLD address would now verify the wrong thing.
+                await conn.execute(
+                    "DELETE FROM email_tokens WHERE user_id = $1 AND purpose = $2", claim["user_id"], EMAIL_VERIFICATION
+                )
+        return _row_to_user(row), previous
 
     async def reset_password(self, token: str, new_password: str) -> User | None:
         """Spends a password-reset token and sets the new password. None if the

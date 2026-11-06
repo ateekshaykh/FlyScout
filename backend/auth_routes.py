@@ -12,10 +12,11 @@ from pydantic import BaseModel, EmailStr, Field
 import email_service
 from auth import Session, create_access_token, get_current_session, get_current_user, issue_ws_ticket
 import rate_limit
-from users import EMAIL_VERIFICATION, PASSWORD_RESET, EmailAlreadyRegistered, User, user_store
+from users import CHANGE_EMAIL, EMAIL_VERIFICATION, PASSWORD_RESET, EmailAlreadyRegistered, User, user_store
 
 VERIFICATION_TTL = datetime.timedelta(hours=24)
 PASSWORD_RESET_TTL = datetime.timedelta(hours=1)
+EMAIL_CHANGE_TTL = datetime.timedelta(hours=1)
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -46,6 +47,11 @@ class ForgotPasswordRequest(BaseModel):
 class ResetPasswordRequest(BaseModel):
     token: str = Field(min_length=1, max_length=200)
     password: str = Field(min_length=8, max_length=200)
+
+
+class ChangeEmailRequest(BaseModel):
+    new_email: EmailStr
+    password: str = Field(min_length=1, max_length=200)
 
 
 class ChangePasswordRequest(BaseModel):
@@ -260,3 +266,56 @@ async def change_password(
     updated = await user_store.change_password(current_user.id, body.new_password)
     background.add_task(email_service.send_password_changed_email, updated.email, updated.name)
     return _token_response(updated)
+
+
+async def _send_email_change_email(user: User, new_email: str) -> None:
+    """Background task: mint the link (replacing any earlier pending change) and
+    send it to the NEW address."""
+    token = await user_store.create_email_token(user.id, CHANGE_EMAIL, EMAIL_CHANGE_TTL, payload=new_email)
+    await email_service.send_email_change_email(new_email, user.name, token, "1 hour")
+
+
+@router.post("/change-email", status_code=status.HTTP_204_NO_CONTENT)
+async def change_email(
+    body: ChangeEmailRequest, background: BackgroundTasks, current_user: User = Depends(get_current_user)
+) -> None:
+    """Starts an email change: re-asks for the password, then emails a link to
+    the NEW address. The account keeps its current email until that link is
+    opened. If the new address already belongs to an account the answer is
+    still 204 and nothing is sent - saying otherwise would reveal who is
+    registered. A wrong password is a 403, rate-limited like the others."""
+    if (wait := await rate_limit.change_email_failures.blocked(current_user.id)) is not None:
+        raise rate_limit.too_many_requests(wait, "Too many incorrect passwords.")
+    if (wait := await rate_limit.change_email_per_user.hit(current_user.id)) is not None:
+        raise rate_limit.too_many_requests(wait, "Too many email change requests.")
+    if not await user_store.password_matches(current_user.id, body.password):
+        await rate_limit.change_email_failures.record(current_user.id)
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Incorrect password.")
+    await rate_limit.change_email_failures.reset(current_user.id)
+    new_email = body.new_email.strip().lower()
+    if new_email == current_user.email.lower():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="That's already your email address.")
+    if await user_store.email_in_use(new_email):
+        return
+    background.add_task(_send_email_change_email, current_user, new_email)
+
+
+@router.post("/confirm-email-change", response_model=UserOut)
+async def confirm_email_change(body: VerifyEmailRequest, request: Request, background: BackgroundTasks) -> UserOut:
+    """Redeems the link sent to the new address. Needs no sign-in (people open
+    these on whichever device their mail is on). The old address is told."""
+    if (wait := await rate_limit.confirm_email_change_per_ip.hit(rate_limit.client_ip(request))) is not None:
+        raise rate_limit.too_many_requests(wait, "Too many attempts.")
+    try:
+        changed = await user_store.confirm_email_change(body.token)
+    except EmailAlreadyRegistered:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="That email address now belongs to another account."
+        ) from None
+    if changed is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="This link is invalid or has expired."
+        )
+    user, previous_email = changed
+    background.add_task(email_service.send_email_changed_notice, previous_email, user.name, user.email)
+    return _user_out(user)

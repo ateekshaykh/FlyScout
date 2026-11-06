@@ -116,6 +116,9 @@ reset_password_per_ip = SlidingWindowLimiter("reset_ip", limit=20, window_second
 # token alone must not be enough to brute-force the password through this door.
 delete_account_failures = SlidingWindowLimiter("delete_fail", limit=5, window_seconds=15 * 60)
 change_password_failures = SlidingWindowLimiter("change_pw_fail", limit=5, window_seconds=15 * 60)
+change_email_failures = SlidingWindowLimiter("change_email_fail", limit=5, window_seconds=15 * 60)
+change_email_per_user = SlidingWindowLimiter("change_email", limit=5, window_seconds=60 * 60)
+confirm_email_change_per_ip = SlidingWindowLimiter("confirm_email_ip", limit=20, window_seconds=60 * 60)
 resend_verification_per_user = SlidingWindowLimiter("resend_verify", limit=3, window_seconds=60 * 60)
 ws_ticket_per_user = SlidingWindowLimiter("ws_ticket", limit=30, window_seconds=60)
 

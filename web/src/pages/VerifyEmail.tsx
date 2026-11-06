@@ -4,7 +4,7 @@ import { CheckCircle2, Loader2, XCircle } from "lucide-react"
 
 import { AuthLayout } from "@/components/AuthLayout"
 import { buttonVariants } from "@/components/ui/button"
-import { apiErrorMessage, verifyEmail } from "@/lib/api"
+import { apiErrorMessage, confirmEmailChange, verifyEmail } from "@/lib/api"
 import { useAuth } from "@/lib/auth-context"
 import { useDocumentTitle } from "@/lib/useDocumentTitle"
 import { cn } from "@/lib/utils"
@@ -13,8 +13,21 @@ type Status = { state: "verifying" } | { state: "done" } | { state: "failed"; me
 
 // The emailed link carries its token in the fragment (#token=...), which
 // browsers never send to a server - see backend/email_service.py.
-export default function VerifyEmail() {
-  useDocumentTitle("Confirm your email - FlyScout")
+const COPY = {
+  verify: { redeem: verifyEmail, title: "Confirm your email", done: "Email confirmed", doneText: "Thanks - your email address is verified.", fail: "Couldn't confirm your email" },
+  change: {
+    redeem: confirmEmailChange,
+    title: "Confirm your new email",
+    done: "Email address updated",
+    doneText: "Your account now uses this address - sign in with it from now on.",
+    fail: "Couldn't update your email",
+  },
+}
+
+/** `kind` picks which emailed link this page redeems: the address-verification one, or an email change. */
+export default function VerifyEmail({ kind = "verify" }: { kind?: keyof typeof COPY }) {
+  const copy = COPY[kind]
+  useDocumentTitle(`${copy.title} - FlyScout`)
   const { hash } = useLocation()
   const { user, refreshUser } = useAuth()
   const token = new URLSearchParams(hash.replace(/^#/, "")).get("token")
@@ -27,7 +40,8 @@ export default function VerifyEmail() {
   useEffect(() => {
     if (!token || started.current) return
     started.current = true
-    verifyEmail(token)
+    copy
+      .redeem(token)
       .then(async () => {
         // If this browser is signed in as that user, update the banner too.
         if (user) {
@@ -57,8 +71,8 @@ export default function VerifyEmail() {
       {status.state === "done" && (
         <div className="flex flex-col items-center gap-3 text-center">
           <CheckCircle2 className="h-10 w-10 text-primary" />
-          <h1 className="text-2xl font-bold text-foreground">Email confirmed</h1>
-          <p className="text-sm text-muted-foreground">Thanks - your email address is verified.</p>
+          <h1 className="text-2xl font-bold text-foreground">{copy.done}</h1>
+          <p className="text-sm text-muted-foreground">{copy.doneText}</p>
           <Link to={home} className={cn(buttonVariants({ className: "mt-4 h-11 w-full rounded-xl text-base font-semibold" }))}>
             {user ? "Continue to FlyScout" : "Sign in"}
           </Link>
@@ -68,11 +82,11 @@ export default function VerifyEmail() {
       {status.state === "failed" && (
         <div className="flex flex-col items-center gap-3 text-center">
           <XCircle className="h-10 w-10 text-destructive" />
-          <h1 className="text-2xl font-bold text-foreground">Couldn't confirm your email</h1>
+          <h1 className="text-2xl font-bold text-foreground">{copy.fail}</h1>
           <p role="alert" className="text-sm text-muted-foreground">
             {status.message}
           </p>
-          <p className="text-sm text-muted-foreground">Sign in and use "Resend email" to get a fresh link.</p>
+          <p className="text-sm text-muted-foreground">{kind === "verify" ? 'Sign in and use "Resend email" to get a fresh link.' : "Sign in and start the change again to get a fresh link."}</p>
           <Link
             to={home}
             className={cn(buttonVariants({ variant: "outline", className: "mt-4 h-11 w-full rounded-xl text-base font-semibold" }))}

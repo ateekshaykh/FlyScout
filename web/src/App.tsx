@@ -50,6 +50,7 @@ export default function App() {
               <Route path="/forgot-password" element={<ForgotPassword />} />
               <Route path="/reset-password" element={<ResetPassword />} />
               <Route path="/verify-email" element={<VerifyEmail />} />
+              <Route path="/confirm-email-change" element={<VerifyEmail kind="change" />} />
               {/* :chatId is optional in effect - both routes render the same
                   Dashboard, which reads useParams().chatId (undefined on
                   the bare path) to know whether it's showing a specific

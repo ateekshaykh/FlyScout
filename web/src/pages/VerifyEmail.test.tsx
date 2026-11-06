@@ -9,19 +9,23 @@ import { authValue, deferred, renderApp } from "@/test/utils"
 import VerifyEmail from "./VerifyEmail"
 
 const verify = vi.hoisted(() => vi.fn())
+const confirmChange = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
   verifyEmail: verify,
+  confirmEmailChange: confirmChange,
 }))
 
 beforeEach(() => {
   verify.mockReset()
+  confirmChange.mockReset()
 })
 
 function mount(route: string, auth = authValue({ user: null })) {
   return renderApp(
     <Routes>
       <Route path="/verify-email" element={<VerifyEmail />} />
+      <Route path="/confirm-email-change" element={<VerifyEmail kind="change" />} />
     </Routes>,
     { route, auth },
   )
@@ -94,5 +98,33 @@ describe("VerifyEmail", () => {
     mount("/verify-email")
     expect(screen.getByRole("alert")).toHaveTextContent("This link is incomplete")
     await waitFor(() => expect(verify).not.toHaveBeenCalled())
+  })
+})
+
+describe("VerifyEmail as the email-change page", () => {
+  it("redeems the change link (not the verification one) and says the address was updated", async () => {
+    confirmChange.mockResolvedValue({})
+    mount("/confirm-email-change#token=chg-1")
+    expect(await screen.findByRole("heading", { name: "Email address updated" })).toBeInTheDocument()
+    expect(confirmChange).toHaveBeenCalledWith("chg-1")
+    expect(verify).not.toHaveBeenCalled()
+    expect(document.title).toBe("Confirm your new email - FlyScout")
+    expect(screen.getByText(/sign in with it from now on/)).toBeInTheDocument()
+  })
+
+  it("shows the server's reason - such as the address being taken - and how to retry", async () => {
+    confirmChange.mockRejectedValue(
+      new AxiosError("x", "409", undefined, null, {
+        data: { detail: "That email address now belongs to another account." },
+        status: 409,
+        statusText: "",
+        headers: {},
+        config: {} as InternalAxiosRequestConfig,
+      }),
+    )
+    mount("/confirm-email-change#token=chg-1")
+    expect(await screen.findByRole("heading", { name: "Couldn't update your email" })).toBeInTheDocument()
+    expect(screen.getByRole("alert")).toHaveTextContent("now belongs to another account")
+    expect(screen.getByText("Sign in and start the change again to get a fresh link.")).toBeInTheDocument()
   })
 })

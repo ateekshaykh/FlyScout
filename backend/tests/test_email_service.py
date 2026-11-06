@@ -101,3 +101,12 @@ async def test_the_password_changed_email_warns_the_owner(brevo):
     body = json.loads(brevo.calls[0].content)
     assert body["subject"] == "Your FlyScout password was changed"
     assert "every other device was signed out" in body["textContent"] and "reset your password" in body["htmlContent"]
+
+
+async def test_the_change_link_goes_to_the_new_address_and_the_notice_to_the_old_one(brevo):
+    await email_service.send_email_change_email("grace@example.com", "Ada", "chg789", "1 hour")
+    await email_service.send_email_changed_notice("ada@example.com", "Ada", "grace@example.com")
+    link_mail, notice = (json.loads(c.content) for c in brevo.calls)
+    assert link_mail["to"][0]["email"] == "grace@example.com"
+    assert "https://app.flyscout.test/confirm-email-change#token=chg789" in link_mail["textContent"]
+    assert notice["to"][0]["email"] == "ada@example.com" and "changed to grace@example.com" in notice["textContent"]

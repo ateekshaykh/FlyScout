@@ -128,6 +128,13 @@ click through to book on the real seller's own site. Built on the
     new password bumps the token version, so every existing session ends
     (the user signs in again), and marks the email verified - reading the
     message proves the address is theirs.
+  - **Change email** (`POST /api/auth/change-email`, in Edit profile): asks
+    for the password, then emails a one-hour link to the *new* address. The
+    account keeps its current email until that link (`/confirm-email-change`)
+    is opened; the new address then counts as verified and the *old* address
+    gets a "your email was changed" notice. If the new address already has an
+    account the answer is still `204` and nothing is sent, so the form can't be
+    used to probe who is registered.
   - **Change password** (`POST /api/auth/change-password`, in Edit profile):
     asks for the current password (a wrong one is a `403` and limited to 5 per
     15 min per user), then bumps the token version - every other device is
@@ -418,8 +425,8 @@ backend/
   auth.py            JWT issue/verify/revoke, single-use WebSocket tickets
   rate_limit.py      sliding-window limiters + the app's limits (see Architecture)
   shared_state.py    memory/Redis backends for rate-limit counters and WS tickets
-  auth_routes.py      /api/auth/register, /login, /me (GET + PATCH), /verify-email, /resend-verification, /forgot-password, /reset-password, /change-password, /delete-account, /ws-ticket, /logout, /logout-all
-  email_service.py   transactional email through Brevo (verification, password reset, change/deletion notices)
+  auth_routes.py      /api/auth/register, /login, /me (GET + PATCH), /verify-email, /resend-verification, /forgot-password, /reset-password, /change-email, /confirm-email-change, /change-password, /delete-account, /ws-ticket, /logout, /logout-all
+  email_service.py   transactional email through Brevo (verification, reset, email/password change and deletion notices)
   users.py           Postgres-backed user accounts (bcrypt)
   chats.py           Postgres-backed chat history (display-only - see Architecture)
   chats_routes.py    /api/chats, /api/chats/{id}/messages

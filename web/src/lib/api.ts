@@ -54,6 +54,17 @@ export async function resetPassword(token: string, password: string): Promise<vo
   await api.post("/api/auth/reset-password", { token, password })
 }
 
+/** Starts an email change: the link goes to the NEW address. The answer is the same whether or not it's taken. */
+export async function requestEmailChange(newEmail: string, password: string): Promise<void> {
+  await api.post("/api/auth/change-email", { new_email: newEmail, password })
+}
+
+/** Redeems the link sent to the new address. Needs no sign-in. */
+export async function confirmEmailChange(token: string): Promise<AuthUser> {
+  const { data } = await api.post<AuthUser>("/api/auth/confirm-email-change", { token })
+  return data
+}
+
 /** Changes the password. Every other session ends; the reply carries this device's fresh token. */
 export async function changePasswordRequest(currentPassword: string, newPassword: string): Promise<AuthResponse> {
   const { data } = await api.post<AuthResponse>("/api/auth/change-password", {
