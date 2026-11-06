@@ -142,6 +142,19 @@ describe("Register", () => {
     expect(await screen.findByText("the dashboard")).toHaveAttribute("data-nav", "REPLACE")
   })
 
+  it("tells the new user where the confirmation link went, so the banner isn't the first they hear of it", async () => {
+    renderApp(pages, { route: "/register", auth: authValue({ register: vi.fn().mockResolvedValue(undefined), user: null }) })
+    await (await fill()).click(screen.getByRole("button", { name: /^create account/i }))
+    expect(await screen.findByText("Welcome! We sent a confirmation link to ada@example.com.")).toBeInTheDocument()
+  })
+
+  it("says nothing about an email when sign-up fails", async () => {
+    renderApp(pages, { route: "/register", auth: authValue({ register: vi.fn().mockRejectedValue(serverError("nope", 409)), user: null }) })
+    await (await fill()).click(screen.getByRole("button", { name: /^create account/i }))
+    await screen.findByRole("alert")
+    expect(screen.queryByText(/confirmation link/)).not.toBeInTheDocument()
+  })
+
   it("says when the email is already taken", async () => {
     const register = vi.fn().mockRejectedValue(serverError("An account with this email already exists.", 409))
     renderApp(pages, { route: "/register", auth: authValue({ register, user: null }) })

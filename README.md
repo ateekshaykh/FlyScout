@@ -128,6 +128,16 @@ click through to book on the real seller's own site. Built on the
     new password bumps the token version, so every existing session ends
     (the user signs in again), and marks the email verified - reading the
     message proves the address is theirs.
+  - **Requiring a verified email** (optional): set `REQUIRE_VERIFIED_EMAIL=1`
+    and an unverified account's chat messages are answered with a "confirm your
+    email" notice instead of running, so unverified sign-ups can't spend
+    OpenAI/SerpAPI quota. Off by default - turning it on blocks every existing
+    unverified account until they use the emailed link. It re-reads the account
+    each message, so verifying in another tab unblocks an open chat.
+  - **Known trade-off**: registering with a taken email answers `409`, which
+    reveals that the address has an account. Hiding that would mean not signing
+    people in at registration (verify first, then sign in), a bigger change to
+    the sign-up flow; the reset, change-email and delete flows don't leak this.
   - **Change email** (`POST /api/auth/change-email`, in Edit profile): asks
     for the password, then emails a one-hour link to the *new* address. The
     account keeps its current email until that link (`/confirm-email-change`)

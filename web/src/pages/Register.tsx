@@ -10,12 +10,14 @@ import { Label } from "@/components/ui/label"
 import { PasswordInput } from "@/components/ui/password-input"
 import { apiErrorMessage } from "@/lib/api"
 import { useAuth } from "@/lib/auth-context"
+import { useToast } from "@/lib/toast-context"
 import { useDocumentTitle } from "@/lib/useDocumentTitle"
 
 export default function Register() {
   useDocumentTitle("Create your account - FlyScout")
   const { register } = useAuth()
   const navigate = useNavigate()
+  const toast = useToast()
 
   const [name, setName] = useState("")
   const [email, setEmail] = useState("")
@@ -29,6 +31,7 @@ export default function Register() {
     setSubmitting(true)
     try {
       await register(name, email, password)
+      toast(`Welcome! We sent a confirmation link to ${email.trim()}.`)
       navigate("/dashboard", { replace: true })
     } catch (err) {
       setError(apiErrorMessage(err, "Couldn't create your account - please try again."))

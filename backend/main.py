@@ -101,6 +101,24 @@ async def _safe_append_message(chat_id: str, kind: str, **kwargs) -> None:
         logger.exception("Failed to persist chat_messages row (chat_id=%s, kind=%s)", chat_id, kind)
 
 
+UNVERIFIED_NOTICE = (
+    "Please confirm your email address before chatting - check your inbox for the link, "
+    'or use "Resend email" at the top of the page.'
+)
+
+
+async def _blocked_by_unverified_email(user: User) -> bool:
+    """With REQUIRE_VERIFIED_EMAIL=1, an account must have confirmed its email
+    before it can spend OpenAI/SerpAPI quota. Off by default, so turning it on
+    is a deliberate choice (it blocks every existing unverified account).
+    Reads the CURRENT row, so verifying in another tab unblocks the open chat.
+    Costs a query per message only while the switch is on."""
+    if os.environ.get("REQUIRE_VERIFIED_EMAIL") != "1":
+        return False
+    fresh = await user_store.get_by_id(user.id)
+    return fresh is not None and not fresh.email_verified
+
+
 async def _run_chat_loop(websocket: WebSocket, user: User, chat_id: str | None, jti: str | None = None) -> None:
     """Runs the chat message loop for one already-accepted WebSocket connection.
 
@@ -135,6 +153,10 @@ async def _run_chat_loop(websocket: WebSocket, user: User, chat_id: str | None, 
                 await websocket.send_json({"type": "error", "text": "Your session has ended - please sign in again."})
                 await websocket.close(code=4401)
                 return
+
+            if await _blocked_by_unverified_email(user):
+                await websocket.send_json({"type": "error", "text": UNVERIFIED_NOTICE})
+                continue
 
             # Before anything that costs money (agent run, chat row, SerpAPI):
             # refuse oversized or too-frequent messages with a notice, and keep
