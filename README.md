@@ -13,7 +13,8 @@ click through to book on the real seller's own site. Built on the
 ## Architecture
 
 - **Chat**: each browser tab opens one `Agent` (OpenAI Agents SDK) + an
-  in-memory `SQLiteSession` over a WebSocket (`/api/ws/chat?token=<JWT>`),
+  in-memory `SQLiteSession` over a WebSocket (`/api/ws/chat?ticket=<single-use ticket>`, see
+  *WebSocket auth* below - the JWT itself never goes in the URL),
   so conversation context is kept turn to turn for that tab.
 - **Chat history** ([backend/chats.py](backend/chats.py), [backend/chats_routes.py](backend/chats_routes.py)):
   transcripts (text + flight-card results) are persisted to Postgres per
