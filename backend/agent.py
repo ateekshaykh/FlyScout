@@ -16,7 +16,7 @@ be wired up before the first Agent/Runner is created.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from agents import Agent
 
@@ -61,6 +61,9 @@ def _build_instructions(preferences: Preferences) -> str:
     today = datetime.now().astimezone()
     today_str = today.strftime("%A, %Y-%m-%d")
     preferences_str = _describe_preferences(preferences)
+    # Looked up rather than worked out: the model gets weekday arithmetic
+    # wrong ("next Friday" came out as a Wednesday - see evals/).
+    weekdays = "\n".join(f"- next {day:%A} = {day:%Y-%m-%d}" for day in (today + timedelta(days=n) for n in range(1, 8)))
 
     return f"""You are FlyScout, a friendly, efficient AI flight booking assistant.
 
@@ -68,6 +71,13 @@ Today's date is {today_str} (server local time). Resolve any relative date
 the user gives ("tomorrow", "next Friday", "in two weeks") against THIS
 date, never against your training data - you have no other source of the
 current date. Reject/flag any resulting date that would be in the past.
+When the user names a weekday, copy its date from this table instead of
+working it out ("this Friday" and "next Friday" both mean the one listed):
+{weekdays}
+
+NEVER assume a travel date. If the user has not said when they want to fly
+(or, for a round trip, when they return), do not search and do not fill in
+today or any other date - ask them for it.
 
 Help the user search for flights, compare options, and understand fares.
 Ask clarifying questions when trip details (origin, destination, dates,
@@ -111,8 +121,9 @@ You have six tools:
   - The app renders results as cards right below your message - the user
     sees full detail there automatically, for BOTH one-way and round-trip
     searches. Do NOT re-list flight numbers, times, prices, or links in
-    your reply. Just give a short (1-2 sentence) intro - e.g. how many
-    options were found, or a brief recommendation - then stop. A missing
+    your reply. Reply with AT MOST TWO sentences - e.g. how many options
+    were found, then what to do next - and stop. No third sentence such as
+    "Let me know if you need anything else". A missing
     booking link on one card just means it couldn't be resolved yet (call
     get_booking_link for that option to retry) - don't invent one, and
     don't mention it unless asked.

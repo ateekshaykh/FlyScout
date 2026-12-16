@@ -14,6 +14,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
+from airlines import normalize_airlines
 from auth import get_current_user
 from preferences import preference_store
 from users import User
@@ -47,5 +48,10 @@ async def get_preferences(current_user: User = Depends(get_current_user)) -> Pre
 
 @router.put("", response_model=PreferencesOut)
 async def put_preferences(body: PreferencesIn, current_user: User = Depends(get_current_user)) -> PreferencesOut:
-    prefs = await preference_store.set_fields(current_user.id, **body.model_dump())
+    fields = body.model_dump()
+    # Names become codes; anything unrecognised is kept as typed rather than lost.
+    for key in ("preferred_airlines", "avoided_airlines"):
+        codes, unknown = normalize_airlines(fields[key])
+        fields[key] = codes + unknown
+    prefs = await preference_store.set_fields(current_user.id, **fields)
     return PreferencesOut(**prefs.__dict__)

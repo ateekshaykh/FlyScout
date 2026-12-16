@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 import asyncpg
 from agents import RunContextWrapper, function_tool
 
+from airlines import normalize_airlines, unknown_airlines_message
 from flight_search import SessionState
 
 
@@ -196,6 +197,16 @@ async def save_preference(
         results by seat type." Never say "applied automatically" or
         "filtered by" for something that only ever landed in notes.
     """
+    unknown: list[str] = []
+    if preferred_airlines is not None:
+        preferred_airlines, missed = normalize_airlines(preferred_airlines)
+        unknown += missed
+    if avoided_airlines is not None:
+        avoided_airlines, missed = normalize_airlines(avoided_airlines)
+        unknown += missed
+    if unknown:
+        return "Nothing was saved. " + unknown_airlines_message(unknown)
+
     changes = {
         "max_stops": max_stops,
         "preferred_cabin": preferred_cabin,

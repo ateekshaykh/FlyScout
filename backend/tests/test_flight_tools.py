@@ -3,6 +3,7 @@ get_reseller_options) and the card builders, with SerpAPI and the redirect
 step stubbed out - so these test the app's own decisions (what gets asked of
 SerpAPI, what gets stored, what the model is told), not Google's data."""
 import json
+from datetime import date
 
 import pytest
 import requests
@@ -48,6 +49,12 @@ class SerpApiStub:
         if isinstance(result, Exception):
             raise result
         return result
+
+
+@pytest.fixture(autouse=True)
+def today(monkeypatch):
+    """The dates below are fixed, so "today" has to be too."""
+    monkeypatch.setattr(fs, "_today", lambda: date(2026, 11, 1))
 
 
 @pytest.fixture
@@ -117,12 +124,32 @@ async def test_one_way_stores_cards_state_and_shows_at_most_five(serp, links, st
     assert "Found 5 one-way option(s) from BOM to DEL on 2026-11-06" in out
 
 
+@pytest.mark.parametrize(
+    "dates, reason",
+    [
+        ({"outbound_date": "2026-10-31"}, "departure date 2026-10-31 is in the past"),
+        ({"return_date": "2026-10-31"}, "return date 2026-10-31 is in the past"),
+        ({"outbound_date": "next friday"}, "isn't a valid YYYY-MM-DD date"),
+    ],
+)
+async def test_bad_dates_never_reach_serpapi(serp, state, dates, reason):
+    out = await invoke_tool(fs.search_flights, state, **{**ONE_WAY, **dates})
+    assert out.startswith(fs.DATE_REJECTED) and reason in out
+    assert serp.calls == [] and state.itineraries == {}
+
+
+async def test_today_can_still_be_searched(serp, links, state):
+    serp.responses = [{"best_flights": [flight(1)]}]
+    await invoke_tool(fs.search_flights, state, **{**ONE_WAY, "outbound_date": "2026-11-01"})
+    assert len(serp.calls) == 1
+
+
 async def test_model_is_never_handed_the_listing(serp, links, state):
     serp.responses = [{"best_flights": [flight(1, price=4321), flight(2, price=9876)]}]
     out = await invoke_tool(fs.search_flights, state, **ONE_WAY)
-    assert "₹4321-₹9876" in out  # a price RANGE only
+    assert "4321" not in out and "9876" not in out  # not even a price range
     assert "6E" not in out and "06:15" not in out  # no flight numbers or times to parrot back
-    assert "do not list" in out
+    assert "do not state any" in out
 
 
 async def test_new_one_way_search_clears_a_pending_round_trip_choice(serp, links, state):
@@ -245,7 +272,7 @@ async def test_selecting_an_outbound_searches_returns_with_its_token(serp, links
     # The pick is committed: pending choices can't be reused by mistake.
     assert st.outbound_options == {} and st.outbound_search_params is None
     assert st.search_params["type"] == 1
-    assert "Air India outbound" in out and "₹2500-₹3000" in out and "6E" not in out
+    assert "Air India outbound" in out and "2500" not in out and "3000" not in out and "6E" not in out
 
 
 async def test_stale_or_unknown_outbound_option_asks_for_a_fresh_search(serp, round_trip_state):
@@ -337,7 +364,7 @@ async def test_resellers_are_cheapest_first_and_capped(redirects, serp, state):
     assert [s["price"] for s in sellers] == sorted(s["price"] for s in sellers)
     assert len(sellers) == fs._MAX_RESELLERS and len(redirects) == fs._MAX_RESELLERS  # only the cheapest few get a redirect POST
     assert serp.calls == []  # zero extra SerpAPI calls
-    assert f"Found {fs._MAX_RESELLERS} seller(s) for option 1, cheapest is S9 at ₹910" in out
+    assert f"Found {fs._MAX_RESELLERS} seller(s) for option 1, cheapest is S9" in out and "910" not in out
 
 
 async def test_resellers_carry_logos_and_skip_unresolvable_links(redirects, state):

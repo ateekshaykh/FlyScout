@@ -331,6 +331,25 @@ npm run test:coverage    # with a coverage report (HTML in web/coverage/)
   backend suite against a Postgres service, and the web lint, type-check,
   tests and build.
 
+### Agent evals
+
+The tests above stub the model out; these run the real one (`backend/evals/`)
+to catch a prompt or model change that quietly breaks a behaviour.
+
+```bash
+# from backend/
+python -m evals.run            # Langfuse experiment on the "flyscout-agent" dataset
+python -m evals.run --local    # same cases and scores, nothing sent to Langfuse
+```
+
+SerpAPI, the booking redirect and Postgres are stubbed and "today" is fixed, so
+a run costs only OpenAI calls. The cases live in `evals/cases.py`; the scores
+are deterministic (`evals/scorers.py`), except three judged by a stronger model
+(`evals/judge.py`): invented details, tone, and retelling the result cards. After
+editing a judge prompt, run `python -m evals.judge` to check it on known examples. The command exits 1 if under 90% of
+cases pass (`--min-pass`). Model output varies between runs, so compare a few
+runs before reading much into one failure. Not part of CI.
+
 ### Or: run everything in Docker
 
 `docker-compose.yml` has all four pieces - `postgres`, `redis`, `backend`
@@ -443,11 +462,13 @@ backend/
   chats_routes.py    /api/chats, /api/chats/{id}/messages
   preferences.py     save_preference tool, Preferences/PreferenceStore (see Architecture)
   preferences_routes.py /api/preferences (GET, PUT) - the settings-dialog side
+  airlines.py        airline names -> the IATA codes the search filters need
   airport_data.py    shared CSV loader (data/airports.csv)
   airport_lookup.py  IATA/city code lookup tool - in-memory + semantic search
   flight_search.py   search_flights / select_outbound_flight / get_booking_link /
                      get_reseller_options tools, flight-card builders
   tracing.py         optional Langfuse wiring
+  evals/             agent evals: cases, stubs, scorers, Langfuse experiment runner
   schema.sql         users, email_tokens, revoked_tokens, chats, chat_messages, user_preferences tables
   data/airports.csv           source airport/city data
   data/airport_index.npz      generated embeddings index (gitignored)

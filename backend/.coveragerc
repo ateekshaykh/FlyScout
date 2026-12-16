@@ -4,6 +4,11 @@ branch = True
 omit =
     tests/*
     scripts/*
+    # Needs a real model - run by hand (python -m evals.run), not by pytest.
+    evals/harness.py
+    evals/judge.py
+    evals/run.py
+    evals/cases.py
     .venv/*
 
 [report]

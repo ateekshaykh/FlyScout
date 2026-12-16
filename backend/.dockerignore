@@ -4,6 +4,7 @@ __pycache__/
 .env
 *.db
 tests/
+evals/
 .pytest_cache/
 pytest.ini
 requirements-dev.txt

@@ -57,11 +57,14 @@ import logging
 import os
 import re
 from dataclasses import dataclass, field
+from datetime import date, datetime
 from urllib.parse import urlsplit
 
 import httpx
 import serpapi
 from agents import RunContextWrapper, function_tool
+
+from airlines import normalize_airlines, unknown_airlines_message
 
 logger = logging.getLogger("flyscout")
 
@@ -97,6 +100,9 @@ _MAX_RESELLERS = 6
 
 def _currency_symbol(currency: str) -> str:
     return _CURRENCY_SYMBOLS.get(currency.upper(), currency.upper() + " ")
+
+# How every refusal to search over a bad date starts.
+DATE_REJECTED = "Search not run"
 
 _client: serpapi.Client | None = None
 
@@ -158,6 +164,30 @@ class SessionState:
     # search, or once a round trip's pick has been made.
     outbound_options: dict[int, dict] = field(default_factory=dict)
     outbound_search_params: dict | None = None
+
+
+def _today() -> date:
+    # Server local time - the same "today" agent.py puts in the instructions.
+    return datetime.now().astimezone().date()
+
+
+def _date_problem(outbound_date: str, return_date: str | None) -> str | None:
+    """Why these dates can't be searched, or None. The instructions tell the
+    model to refuse past dates itself, but it doesn't reliably (see evals/)."""
+    today = _today()
+    for label, value in (("departure", outbound_date), ("return", return_date)):
+        if not value:
+            continue
+        try:
+            parsed = date.fromisoformat(value)
+        except ValueError:
+            return f"{DATE_REJECTED}: the {label} date {value!r} isn't a valid YYYY-MM-DD date."
+        if parsed < today:
+            return (
+                f"{DATE_REJECTED}: the {label} date {value} is in the past (today is {today}). "
+                "Tell the user and ask for a new date."
+            )
+    return None
 
 
 def _get_client() -> serpapi.Client:
@@ -235,6 +265,16 @@ async def search_flights(
         their choice to search returns priced against it. Or a plain
         message if the search failed or found nothing.
     """
+    problem = _date_problem(outbound_date, return_date)
+    if problem:
+        return problem
+
+    preferred_airlines, unknown_preferred = normalize_airlines(preferred_airlines)
+    avoided_airlines, unknown_avoided = normalize_airlines(avoided_airlines)
+    # Dropping one silently would show flights the user asked to leave out.
+    if unknown_preferred or unknown_avoided:
+        return "Search not run. " + unknown_airlines_message(unknown_preferred + unknown_avoided)
+
     travel_class_code = _TRAVEL_CLASS.get((travel_class or "economy").lower().replace(" ", "_"), 1)
     is_round_trip = bool(return_date)
     origin = origin_iata.upper()
@@ -321,17 +361,13 @@ async def search_flights(
         # this return value, and if the model can SEE a rich formatted list
         # it tends to repeat it back verbatim regardless of prompt
         # instructions. Give it just enough to write one short sentence,
-        # nothing to paraphrase into a duplicate.
-        prices = [item.get("price") for item in shown if item.get("price") is not None]
-        price_range = (
-            f"{_currency_symbol(currency)}{min(prices)}-{_currency_symbol(currency)}{max(prices)}"
-            if prices
-            else "price unavailable"
-        )
+        # nothing to paraphrase into a duplicate - no prices either: even a
+        # bare price range got repeated in replies (caught by evals/).
         return (
             f"Found {len(shown)} one-way option(s) from {origin} to {destination} on {outbound_date} "
-            f"({price_range}). These are already displayed to the user as flight cards with booking "
-            f"links - do not list flight numbers, times, or prices in your reply."
+            f"These are already displayed to the user as flight cards with prices and booking "
+            f"links. You are not given the prices - do not state any, or list flight numbers or "
+            f"times, in your reply. Reply in at most two sentences."
         )
 
     # Round trip: Google Flights (and SerpAPI) commits to ONE outbound leg
@@ -359,7 +395,7 @@ async def search_flights(
         f"for a round trip returning {return_date}. These are already displayed to the user as "
         f"selectable cards (not bookable yet) - do not list flight numbers, times, or prices in "
         f"your reply. Ask the user to pick one, then call select_outbound_flight with their choice "
-        f"to search return flights priced against it."
+        f"to search return flights priced against it. Reply in at most two sentences."
     )
 
 
@@ -428,19 +464,13 @@ async def select_outbound_flight(ctx: RunContextWrapper[SessionState], option_nu
     ctx.context.bookings = {i: booking for i, (booking, _) in enumerate(resolved, start=1)}
     ctx.context.raw_booking_options = {i: raw for i, (_, raw) in enumerate(resolved, start=1)}
 
-    currency = params.get("currency", "INR")
-    prices = [item.get("price") for item in shown if item.get("price") is not None]
-    price_range = (
-        f"{_currency_symbol(currency)}{min(prices)}-{_currency_symbol(currency)}{max(prices)}"
-        if prices
-        else "price unavailable"
-    )
     outbound_airline = (chosen.get("flights") or [{}])[0].get("airline", "the selected airline")
     return (
         f"Found {len(shown)} return option(s) paired with the {outbound_airline} outbound the user "
-        f"picked ({price_range} total). These are already displayed to the user as cards - the "
+        f"picked. These are already displayed to the user as cards, with prices - the "
         f"chosen outbound flight plus selectable return options, each priced for the full round "
-        f"trip. Do not list flight numbers, times, or prices in your reply."
+        f"trip. You are not given the prices - do not state any, or list flight numbers or times, "
+        f"in your reply. Reply in at most two sentences."
     )
 
 
@@ -696,12 +726,10 @@ async def get_reseller_options(ctx: RunContextWrapper[SessionState], itinerary_n
     # SessionState for why (main.py's identity check relies on this).
     ctx.context.reseller_options = {itinerary_number: sellers}
 
-    currency = (ctx.context.search_params or ctx.context.outbound_search_params or {}).get("currency", "INR")
-    cheapest = sellers[0]
     return (
         f"Found {len(sellers)} seller(s) for option {itinerary_number}, cheapest is "
-        f"{cheapest['book_with']} at {_currency_symbol(currency)}{cheapest['price']}. These are shown "
-        "to the user directly as a clickable list - do not list them yourself."
+        f"{sellers[0]['book_with']}. These are shown to the user directly as a clickable list, "
+        "with prices - do not list them or state prices yourself. Reply in at most two sentences."
     )
 
 
